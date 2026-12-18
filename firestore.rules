@@ -1,0 +1,32 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  match /businesses/{id} {
+   function owner() { return request.auth != null && request.auth.uid == id; }
+   function partner(d) { return request.auth != null && request.auth.uid in d.members; }
+   function appendEntry() {
+    let d = request.resource.data;
+    let n = resource.data.rows.size();
+    let r = d.rows[n];
+    return d.diff(resource.data).affectedKeys().hasOnly(['rows'])
+      && d.rows == resource.data.rows.concat([r])
+      && r.keys().hasOnly(['uid','by','amount','qty','note','kind','product','time'])
+      && r.uid == request.auth.uid && r.by == (request.auth.uid == d.members[0] ? d.names[0] : d.names[1])
+      && r.kind in ['Produce','Sale','Expense','Write-off']
+      && r.amount is int && r.amount >= 0 && r.amount <= 9999999900
+      && r.qty is int && r.qty >= 0 && r.qty <= 999999
+      && r.note is string && r.note.size() <= 60
+      && r.product is string && r.product.size() <= 60 && r.time is int
+      && (r.kind == 'Expense' ? r.qty == 0 && r.product == '' : r.qty > 0 && r.product.size() > 0)
+      && (r.kind in ['Expense','Sale'] ? r.amount > 0 : r.amount == 0);
+   }
+   allow get: if owner() || partner(resource.data);
+   allow create: if owner();
+   allow update: if owner() || (partner(resource.data) && appendEntry());
+   match /history/{cycle} {
+    allow read: if owner() || partner(get(/databases/$(database)/documents/businesses/$(id)).data);
+    allow create: if owner();
+   }
+  }
+ }
+}
