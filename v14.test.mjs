@@ -56,3 +56,17 @@ for(let n=1;n<=25;n++){
  for(const value of [0,1,137,9999999900])assert.equal(allocate(value,weights).reduce((a,b)=>a+b),value)
 }
 console.log('v1.4 profit pool, member linking, dual roles, carryover, voting, archive and rounding passed')
+
+const linkedPair=link(joined,'y','another')
+const paidOut=entryChange(linkedPair,{kind:'Withdrawal',person:'x',amount:2500,note:'Supplies',time:150})
+const afterWithdrawal=pack(paidOut,'paid')
+assert.equal(afterWithdrawal.cards[0].balance,7500)
+assert.equal(afterWithdrawal.cards[0].withdrawals[0].note,'Supplies')
+assert.equal(afterWithdrawal.cards[1].withdrawals.length,0)
+assert(!JSON.stringify(afterWithdrawal.shared).includes('Supplies'))
+const reversed=pack(entryChange(paidOut,{kind:'Void',target:0}),'void')
+assert.equal(reversed.cards[0].balance,10000)
+assert.equal(reversed.cards[0].withdrawals[0].voided,true)
+const subsequent=settle({...paidOut,rows:[...paidOut.rows,...d.rows]},false,300,{uid:'owner',by:'One'})
+assert.equal(pack(subsequent,'closed').cards[0].history.at(-1).withdrawals[0].amount,2500)
+console.log('Withdrawal balance, privacy, reversal and history passed')

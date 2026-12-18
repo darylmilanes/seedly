@@ -5,6 +5,11 @@ export const member=(id,name,uid='',provider=false,partner=true)=>({id,name,uid,
 export function fresh(title,founder,plan){
  return {title,founder:founder.id,people:[founder],plan,rows:[],cycle:1,queued:null,legacy:[],goal:plan.goal}
 }
+function withdrawals(d,person){
+ const {voided}=resolve(d.rows)
+ return d.rows.flatMap((r,i)=>r.kind==='Withdrawal'&&r.person===person?
+  [{cycle:d.cycle,time:r.time,amount:r.amount,note:r.note||'',voided:voided.has(i)}]:[])
+}
 export function pack(d,version){
  const hidden={}
  const rows=d.rows.map((r,i)=>{
@@ -20,7 +25,7 @@ export function pack(d,version){
    weights:partners(roster).map(m=>({target:m.target??d.plan.goal,weight:m.weight}))}}
  const secret={people:d.people,founder:d.founder,plan:d.plan,queued:d.queued,hidden}
  const cards=roster.filter(m=>m.uid&&m.partner&&!m.provider).map(m=>({uid:m.uid,person:m.id,index:partners(roster).findIndex(p=>p.id===m.id),
-  balance:savingsFor(m,d.rows),history:m.history,name:m.name}))
+  withdrawals:withdrawals(d,m.id),balance:savingsFor(m,d.rows),history:m.history,name:m.name}))
  return {shared,secret,cards}
 }
 export function unpack(shared,secret,card){
@@ -55,7 +60,7 @@ export function settle(d,carry,time,actor){
   const balance=savingsFor(old,d.rows)+(p?.saved||0)
   if((!m.partner||m.archived)&&balance)throw Error('Keep '+m.name+' active until savings are released.')
   if((!m.provider||m.archived)&&a?.owed&&carry)throw Error('Return '+m.name+'’s capital first.')
-  const receipt={cycle:d.cycle,closed:time,paid:p?.paid||0,saved:p?.saved||0,cut:a?.cut||0,contributed:a?.contributed||0,returned:a?.returned||0,loss:carry?0:a?.owed||0}
+  const receipt={cycle:d.cycle,withdrawals:withdrawals(d,m.id),closed:time,paid:p?.paid||0,saved:p?.saved||0,cut:a?.cut||0,contributed:a?.contributed||0,returned:a?.returned||0,loss:carry?0:a?.owed||0}
   return {...m,balance,history:[...old.history,receipt]}
  })
  validatePlan(next.plan,people)

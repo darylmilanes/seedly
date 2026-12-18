@@ -1,6 +1,6 @@
 import {checkReceipt,progress,replay} from './offline.mjs'
 import {voters,providers,partners,validatePlan,distribute,savingsFor,review} from './sharing.mjs'
-import {active,member,fresh,pack,unpack,personal,entryChange,settle,changeMember,link} from './model.mjs'
+import {active,member,fresh,pack,unpack,personal,entryChange,settle,changeMember,link} from './model.mjs?v=1.5.2'
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'
 import {updateProfile,getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'
 import {updateDoc,deleteDoc,getFirestore,getDocFromServer,getDoc,setDoc,query,where,Timestamp,doc,onSnapshot,runTransaction,collection,getDocs} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
@@ -55,7 +55,7 @@ function download(name,value){
 function devicePanel(){
  if(!device)return modal('Offline access','<p>Keep the last opened business and pending entries on this device. Anyone with access to this browser may read this copy, even after access changes. Use a private device only.</p><p>Keep Seedly open when you reconnect. Avoid clearing site data before syncing.</p>'+tick('trusted','I trust this device'),async f=>{
   if(!f.trusted||!confirmed||!navigator.onLine)throw Error('Confirm a trusted device while connected.')
-  if(!navigator.serviceWorker?.controller||!await caches.has('seedly-shell-v1.5.1'))throw Error('Refresh online to finish installing Seedly.')
+  if(!navigator.serviceWorker?.controller||!await caches.has('seedly-shell-v1.5.2'))throw Error('Refresh online to finish installing Seedly.')
   if(!confirmed||pending())throw Error('Wait for the business to load.')
   persist({key:ref.id,base:confirmed,pending:[]})
   box.close();toast('Offline access enabled')
@@ -166,7 +166,23 @@ function watch(key){
  confirmed=null
  view.textContent='Opening ledger…'
  if(device?.key===key&&(!navigator.onLine||pending()))preview()
- const error=()=>{if(w!==ref||!user)return;reset();confirmed=null;if(device&&!pending())persist(null);view.innerHTML='<section><p class="warning">Business unavailable. Check your access and v1.4 rules.</p>'+(pending()?btn('Device','Offline entries'):btn('Own','Businesses'))+btn('Create','Add business')+btn('Join')+'</section>'}
+ const account=user.uid
+ const error=e=>{
+  if(w!==ref||user?.uid!==account)return
+  reset();confirmed=null;ref=null;++seq
+  const last='seedly14-'+account
+  if(!e||['permission-denied','not-found'].includes(e.code)){
+   if(localStorage.getItem(last)===key)localStorage.removeItem(last)
+   if(device?.key===key&&!pending())persist(null)
+  }else toast('Could not load business. Reconnect and try again.')
+  if(pending()){
+   conflict='Review unsynced entries before switching businesses.'
+   network()
+   view.innerHTML='<section><h1>Offline entries</h1>'+btn('Device','Review pending entries')+'</section>'
+   return
+  }
+  businessHome()
+ }
  stop=onSnapshot(w,{includeMetadataChanges:true},async snap=>{
   if(snap.metadata.hasPendingWrites||snap.metadata.fromCache){
    if(!data&&device?.key===key)preview()
@@ -201,12 +217,15 @@ function watch(key){
     stopRequests=()=>{a();b?.()}
    }
    render()
-  }catch(e){if(w===ref&&n===seq){if(device?.key===key&&e.code==="unavailable")preview();else error()}}
+  }catch(e){if(w===ref&&n===seq){if(device?.key===key&&e.code==="unavailable")preview();else error(e)}}
  },error)
 }
 function openWorkspace(){
  const key=device?.key||localStorage.getItem('seedly14-'+user.uid)
  if(key)return watch(key)
+ businessHome()
+}
+function businessHome(){
  view.innerHTML='<section><h1>Businesses</h1>'+btn('Own','My businesses',false)+btn('Create','Add business')+btn('Join','Join with code')+'</section>'
 }
 async function businesses(){
@@ -467,7 +486,7 @@ function split(d,t){
  const financial=row('Sales',peso(t.sales))+row('Expenses',peso(t.cost))+row('Net profit',peso(t.profit))
  if(!d.people){
   const m=personal(d)
-  return financial+row('My savings',peso(m.saved))+row('My take-home',peso(m.paid))
+  return financial+row('Projected savings this cycle',peso(m.saved))+row('My take-home',peso(m.paid))
  }
  const s=distribute(d.plan,d.people,d.rows)
  return financial+row('Provider pool · '+d.plan.rate/100+'%',peso(s.pool))+
@@ -545,6 +564,21 @@ async function post(d,fields){
  if(r.kind==='Sale'&&soldOut(t.stock)){entry('Close',next,true);celebrate(box);return}
  box.close();toast('Entry saved')
 }
+function savingsPanel(d){
+ const card=d.card
+ if(!card)return ''
+ const records=[...(card.withdrawals||[]),...card.history.flatMap(h=>h.withdrawals||[])]
+ const covered=new Set(card.history.filter(h=>h.withdrawals).map(h=>h.cycle))
+ if(card.withdrawals)covered.add(d.cycle)
+ for(const r of requests){
+  if(r.uid===user.uid&&r.kind==='Withdrawal'&&r.status==='Approved'&&!covered.has(r.cycle))
+   records.push({...r,legacy:true})
+ }
+ return '<section><h2>My savings</h2>'+row('Available balance',peso(card.balance))+
+ '<details><summary>Withdrawal history · '+records.length+'</summary>'+
+ (records.sort((a,b)=>b.time-a.time).map(r=>row('Cycle '+r.cycle+' · '+date(r.time)+' · '+(r.voided?'Voided':r.legacy?'Approved request':'Withdrawn'),peso(r.amount))+'<small>'+esc(r.note)+'</small>').join('')||'<p>No withdrawals yet.</p>')+
+ '</details>'+btn('Withdraw','Request withdrawal')+'</section>'
+}
 function render(){
  const d=data,t=totals(d.rows,d.goal),left=[...t.stock.values()].reduce((a,b)=>a+b,0)
  const low=[...t.stock].filter(([,q])=>q>0&&q<=5)
@@ -564,7 +598,7 @@ function render(){
  ${t.credit?'<section><h2>Receivables</h2>'+[...t.debts.values()].filter(x=>x.left).map(x=>btn('collect-'+x.index,'Collect · '+esc(x.customer)+' · '+peso(x.left))).join('')+'</section>':''}
  <section><h2>Projected payout</h2>${split(d,t)}
  ${owner()&&t.stock.size&&!left?btn('Close','Review settlement',false):''}</section><section ${owner()?'':'hidden'}><details><summary>Collections by channel</summary>${[...t.channels].map(([k,v])=>row(k,peso(v))).join('')||'<p>No collections yet.</p>'}</details></section>`
- view.innerHTML='<h1>'+esc(d.title)+'</h1>'+alerts+(page==='Cycle'?cycle:page==='Stock'?stock:'<section><h2>Activity · '+d.rows.length+'</h2>'+log(d)+'</section>')
+ view.innerHTML='<h1>'+esc(d.title)+'</h1>'+alerts+(page==='Cycle'?savingsPanel(d)+cycle:page==='Stock'?stock:'<section><h2>Activity · '+d.rows.length+'</h2>'+log(d)+'</section>')
 }
 function toggleQuick(open){
  quick.hidden=!open
