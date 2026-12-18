@@ -1,20 +1,20 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'
 import {updateProfile,getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'
-import {getFirestore,doc,onSnapshot,runTransaction,collection,getDocs} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
-import {totals,check} from './ledger.mjs?v=1.1'
-import {icon,refresh} from './ui.js?v=1.1'
+import {getFirestore,getDoc,setDoc,query,where,Timestamp,doc,onSnapshot,runTransaction,collection,getDocs} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
+import {totals,check,resolve,invoice} from './ledger.mjs?v=1.2'
+import {icon,refresh} from './ui.js?v=1.2'
 const app=initializeApp({apiKey:'AIzaSyDN_WaiSKJNi9_aJ_vhXBVJqtrwW_G4uT8',authDomain:'seedly-124c4.firebaseapp.com',projectId:'seedly-124c4',storageBucket:'seedly-124c4.firebasestorage.app',messagingSenderId:'969181521873',appId:'1:969181521873:web:f6b694d0b2804a306ba2f0'})
 const auth=getAuth(app), db=getFirestore(app)
 const $=id=>document.getElementById(id),view=$('view'),box=$('box')
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const peso=n=>(n/100).toLocaleString('en-PH',{style:'currency',currency:'PHP'})
-const row=(k,v)=>`<div class="row"><span>${esc(k)}</span><b class="${String(v).startsWith('-₱')?'negative':k==='Profit'&&v!==peso(0)?'positive':''}">${esc(v)}</b></div>`
+const row=(k,v)=>`<div class="row"><span>${esc(k)}</span><b class="${(k==='Still owed'&&v!==peso(0))||String(v).startsWith('-₱')?'negative':k==='Profit'&&v!==peso(0)?'positive':''}">${esc(v)}</b></div>`
 const btn=(action,title=action,alt=true)=>`<button type="button" data-do="${action}" class="${alt?'alt':''}">${title}</button>`
 const field=(name,label,type='text',extra='')=>`<label>${label}<input name="${name}" type="${type}" maxlength="60" ${extra} required></label>`
 const money=(label,extra='min=".01"')=>field('amount',label,'number',extra+' step=".01" max="99999999" inputmode="decimal"')
 const cents=v=>Math.round(Number(v)*100)
-let user,ref,data,stop,timer,busy=false
-const owner=()=>ref.id===user.uid
+let user,ref,data,stop,timer,busy=false,stopRequests,joinCount=0
+const owner=()=>(data?.owner||ref.id)===user.uid
 function toast(s){$('notice').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('notice').textContent='',5500)}
 const drawer=$('drawer'),dock=$('dock'),quick=$('quick')
 let page='Cycle',dirty=false,requiredProfile=false
@@ -56,19 +56,26 @@ async function attempt(fn){
  'auth/invalid-credential':'Check your email and password or reset your password.',
  'auth/network-request-failed':'Check your connection and try again.'
  }
- const msg=messages[e.code]||(e.code==='permission-denied'?'Access denied. Check the published Firestore rules and your partner ID.':e.message)
+ const msg=messages[e.code]||(e.code==='permission-denied'?'Access denied. Check the published Firestore rules and your business access.':e.message)
  if(box.open)$('err').textContent=msg;else $('problem').textContent=msg
  }finally{busy=false;document.body.removeAttribute('aria-busy')}
 }
 function watch(id){
  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id))throw Error('Check the workspace ID.')
- stop?.();data=null;page='Cycle';dock.hidden=true;toggleQuick(false);ref=doc(db,'businesses',id);box.close()
+ stop?.();stopRequests?.();stopRequests=null;joinCount=0;data=null;page='Cycle';dock.hidden=true;toggleQuick(false);ref=doc(db,'businesses',id);box.close()
  view.textContent='Opening ledger…'
  stop=onSnapshot(ref,s=>{
  data=s.data()
- if(data){localStorage.setItem('seedly-'+user.uid,id);render()}
- else view.innerHTML='<section><h1>Start with Seedly</h1><p>Create a ledger as the capital provider or connect to an existing business.</p>'+btn('Create','Set up business',false)+btn('Join','Join as partner')+'</section>'
- },()=>{data=null;dock.hidden=true;toggleQuick(false);view.innerHTML='<section><h2>Workspace unavailable</h2><p>Check your workspace ID, partner access and published Firestore rules.</p>'+btn('Own','My workspace')+btn('Join')+'</section>'})
+ if(data){
+  if(owner()&&!stopRequests){
+   const workspace=ref
+   stopRequests=onSnapshot(collection(workspace,'requests'),snap=>{
+    if(data&&workspace===ref){joinCount=snap.size;render()}
+   },()=>{$('problem').textContent='Publish the v1.2 Firestore rules for partner requests.'})
+  }
+  localStorage.setItem('seedly-'+user.uid,id);render()}
+ else view.innerHTML='<section><h1>Start with Seedly</h1><p>Create a ledger as the capital provider or connect to an existing business.</p>'+btn('Create','Add business',false)+btn('Join','Join as partner')+'</section>'
+ },()=>{data=null;box.close();stopRequests?.();dock.hidden=true;toggleQuick(false);view.innerHTML='<section><h2>Workspace unavailable</h2><p>Check your membership and published Firestore rules.</p>'+btn('Own','Businesses')+btn('Join')+'</section>'})
 }
 function openWorkspace(){watch(localStorage.getItem('seedly-'+user.uid)||user.uid)}
 function profile(){
@@ -83,7 +90,7 @@ function profile(){
  },'Save name')
 }
 onAuthStateChanged(auth,u=>{
- window.ready=true;stop?.();user=u;data=null;box.close();drawer.close();dock.hidden=true;toggleQuick(false)
+ window.ready=true;stop?.();stopRequests?.();stopRequests=null;joinCount=0;user=u;data=null;box.close();drawer.close();dock.hidden=true;toggleQuick(false)
  $('problem').textContent=''
  requiredProfile=!!u&&(!/^\S+\s+.+/.test((u.displayName||'').trim())||u.displayName.includes('@'))
  if(requiredProfile){view.textContent='';return profile()}
@@ -98,32 +105,107 @@ function login(create){
  const f=view.querySelector('form')
  if(f.reportValidity())return (create?createUserWithEmailAndPassword:signInWithEmailAndPassword)(auth,f.email.value.trim(),f.password.value)
 }
+let spaces=[],applicants=[]
+async function businesses(){
+ const root=collection(db,'businesses'),uid=user.uid
+ const [own,joined,legacy]=await Promise.all([
+  getDocs(query(root,where('owner','==',uid))),
+  getDocs(query(root,where('members','array-contains',uid))),
+  getDoc(doc(root,uid))
+ ])
+ spaces=[...(legacy.exists()?[legacy]:[]),...own.docs,...joined.docs]
+ modal('Businesses',spaces.map((s,i)=>btn('space-'+i,esc(s.data().title)+(s.id===ref.id?' · Current':''))).join('')+btn('Create','Add business',false)+btn('Join','Join with code'))
+}
 function setup(){
  modal('New business',field('title','Business name')+field('provider','Capital provider')+field('first','Partner 1')+field('second','Partner 2')+money('Savings target per partner per cycle (₱)','min="0" value="100"'),async f=>{
- if(!f.title||!f.provider||!f.first||!f.second||f.first===f.second)throw Error('Enter names and distinguish the two partners.')
- await runTransaction(db,async tx=>{
- if((await tx.get(ref)).exists())throw Error('Business already exists.')
- tx.set(ref,{title:f.title,provider:f.provider,names:[f.first,f.second],members:[],goal:cents(f.amount),cycle:1,rows:[]})
- });box.close()
+  if(!f.title||!f.provider||!f.first||!f.second||f.first===f.second)throw Error('Enter names and distinguish the two partners.')
+  const next=doc(collection(db,'businesses'))
+  await setDoc(next,{owner:user.uid,title:f.title,provider:f.provider,names:[f.first,f.second],members:['',''],goal:cents(f.amount),cycle:1,rows:[]})
+  watch(next.id)
  },'Create business')
 }
-const date=n=>new Date(n).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
-function log(d){
- return [...d.rows].reverse().map(r=>'<div class="record">'+row(r.kind+' · '+(r.product||r.note)+(r.qty?' × '+r.qty:'')+(r.product&&r.note?' · '+r.note:''),r.amount?peso(r.amount):'')+'<small>'+esc(r.by)+' · '+date(r.time)+' · '+new Date(r.time).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})+'</small></div>').join('')||'<p>No entries yet.</p>'
+function join(){
+ modal('Join a business',field('code','8-character invitation code','text','autocapitalize="characters" minlength="8"')+'<p>The provider must approve access. Once approved, open Businesses to switch.</p>',async f=>{
+  const code=f.code.toUpperCase()
+  if(!/^[A-Z2-9]{8}$/.test(code))throw Error('Check the eight characters.')
+  const invite=(await getDoc(doc(db,'seedlyCodes',code))).data()
+  if(!invite||invite.expires.toMillis()<Date.now())throw Error('Invalid or expired code.')
+  await setDoc(doc(db,'businesses',invite.space,'requests',user.uid),{code,name:user.displayName})
+  box.close();toast('Requested. Check Businesses after approval.')
+ },'Request access')
 }
+async function team(){
+ const current=ref
+ const requests=await getDocs(collection(current,'requests'))
+ if(current!==ref||!data)return
+ applicants=requests.docs
+ const code=data.invite,valid=code&&data.expiry>Date.now()
+ modal('Partner access',(valid?'<p>Share privately · Expires '+date(data.expiry)+'</p><span class="code">'+esc(code)+'</span>'+btn('Revoke','Revoke code'):btn('Invite','Generate 7-day code',false))+
+ data.names.map((n,i)=>row(n,data.members[i]?'Connected':'Available')+(data.members[i]?btn('unlink-'+i,'Remove access for '+esc(n)):'' )).join('')+
+ '<h2>Join requests</h2><p>Confirm the person’s identity before assigning a partner.</p>'+
+ (applicants.map((s,i)=>'<div class="bill"><b>'+esc(s.data().name)+'</b>'+(valid&&s.data().code===code?data.names.map((n,j)=>data.members[j]?'':btn('assign-'+i+'-'+j,'Approve as '+esc(n))).join(''):'<p>Invitation expired</p>')+btn('deny-'+i,'Decline')).join('')||'<small>No pending requests</small>'))
+}
+async function invitation(create){
+ const code=create?Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[v%32]).join(''):''
+ const expiry=create?Date.now()+7*86400000:0
+ const current=ref
+ await runTransaction(db,async tx=>{
+  const old=(await tx.get(current)).data().invite
+  if(old)tx.delete(doc(db,'seedlyCodes',old))
+  if(create)tx.set(doc(db,'seedlyCodes',code),{space:current.id,expires:Timestamp.fromMillis(expiry)})
+  tx.update(current,{invite:code,expiry})
+ })
+ box.close()
+ if(create)modal('Invitation code','<span class="code">'+code+'</span><p>Valid for seven days. Review requests in Partner access.</p>')
+ else toast('Code revoked')
+}
+function membership(action,i,j){
+ const current=ref,request=applicants[i],original=data.members[i]
+ const label=action==='unlink'?'Remove access for '+data.names[i]:action==='deny'?'Decline '+request.data().name:'Connect '+request.data().name+' as '+data.names[j]
+ modal(label,'<p>Only connect people you trust with this ledger.</p>',async()=>{
+  await runTransaction(db,async tx=>{
+   const d=(await tx.get(current)).data(),members=[d.members[0]||'',d.members[1]||'']
+   if(action==='unlink'){
+    if(members[i]!==original)throw Error('Membership changed. Reopen partner access.')
+    members[i]=''
+   }else{
+    const r=(await tx.get(request.ref)).data()
+    if(!r||r.code!==request.data().code||r.name!==request.data().name)throw Error('Request changed.')
+    if(action==='assign'){
+     if(d.invite!==r.code||d.expiry<Date.now()||members[j]||members.includes(request.id)||request.id===user.uid)throw Error('Check invitation, identity and open slots.')
+     members[j]=request.id
+    }
+    tx.delete(request.ref)
+   }
+   if(action!=='deny')tx.update(current,{members})
+  })
+  box.close();toast('Access updated')
+ },'Confirm')
+}
+const date=n=>new Date(n).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
 function split(d,t){
- return row('Sales',peso(t.sales))+row('Expenses',peso(t.cost))+row('Profit',peso(t.profit))+row('Capital returned',peso(t.returned))+row(d.closed?'Capital loss':'Still owed',peso(t.due))+d.names.map((n,i)=>row(n+' · savings',peso(t.saving))+row(n+' · take-home',peso(t.pay[i]))).join('')
+ if(!owner()){
+  const i=data.members.indexOf(user.uid)
+  return (d.closed?row('Sales',peso(t.sales)):'')+row('Expenses',peso(t.cost))+row('My savings',peso(t.saving))+row('My take-home',peso(t.pay[i]))
+ }
+ return row('Sales',peso(t.sales))+row('Expenses',peso(t.cost))+row('Profit',peso(t.profit))+row('Capital returned',peso(t.returned))+row(d.carried?'Carried forward':d.closed?'Capital loss':'Still owed',peso(t.due))+d.names.map((n,i)=>row(n+' · savings',peso(t.saving))+row(n+' · take-home',peso(t.pay[i]))).join('')
 }
 function render(){
  const d=data,t=totals(d.rows,d.goal),left=[...t.stock.values()].reduce((a,b)=>a+b,0)
  const tabs=[['Cycle','Own'],['Stock','Stock'],['Activity','Activity']]
  dock.hidden=false
  dock.innerHTML='<div class="bar">'+tabs.map(([label,key])=>'<button data-do="'+label+'" '+(page===label?'aria-current="page"':'')+'>'+icon(key)+label+'</button>').join('')+'<button id="plus" data-do="Add" aria-controls="quick" aria-expanded="'+!quick.hidden+'" aria-label="Transaction menu">'+icon('Add')+'</button></div>'
- const stock='<section><h2>Stock · '+left+' left</h2>'+([...t.stock].map(([k,v])=>row(k,v)).join('')||'<p>Tap + to add stock.</p>')+'</section>'
- const cycle=`<section class="hero"><small>CYCLE ${String(d.cycle).padStart(3,'0')} · CASH ON HAND</small><strong>${peso(t.cash)}</strong>
- ${row('Capital received',peso(t.capital))}${row('Sales',peso(t.sales))}${row('Profit so far',peso(t.profit))}</section>
+ const produced=t.active.filter(r=>r.kind==='Produce')
+ const units=produced.reduce((n,r)=>n+r.qty,0)
+ const estimated=produced.reduce((n,r)=>n+(r.estimate||0)*r.qty,0)
+ const stock='<section><h2>Stock · '+left+' left</h2>'+([...t.stock].map(([k,v])=>row(k,v)).join('')||'<p>Tap + to add stock.</p>')+'</section>'+(owner()&&units?'<section>'+row('Average batch cost per unit',peso(Math.round(t.cost/units)))+(estimated?row('Expected sales · priced batches',peso(estimated)):'')+'</section>':'')
+ const cycle=`<section class="hero"><small>CYCLE ${String(d.cycle).padStart(3,'0')} · ${owner()?'FUNDS ON HAND':'SALES'}</small><strong>${peso(owner()?t.cash:t.sales)}</strong>
+ ${owner()?row('Capital received',peso(t.capital))+row('Sales',peso(t.sales))+row('Profit so far',peso(t.profit)):row('Stock remaining',left)+row('My pending requests',t.pending.filter(q=>q.uid===user.uid).length)}</section>
+ ${owner()&&joinCount?'<section class="approval">'+btn('Team','Join requests · '+joinCount)+'</section>':''}
+ ${owner()&&t.pending.length?'<section class="approval">'+btn('Approvals','Review requests · '+t.pending.length)+'</section>':''}
+ ${t.credit?'<section><h2>Receivables</h2>'+[...t.debts.values()].filter(x=>x.left).map(x=>btn('collect-'+x.index,'Collect · '+esc(x.customer)+' · '+peso(x.left))).join('')+'</section>':''}
  <section><h2>Projected payout</h2>${split(d,t)}<small>Up to ${peso(d.goal)} saved per partner.</small>
- ${owner()&&t.stock.size&&!left?btn('Close','Review settlement',false):''}</section>`
+ ${owner()&&t.stock.size&&!left?btn('Close','Review settlement',false):''}</section><section ${owner()?'':'hidden'}><details><summary>Collections by channel</summary>${[...t.channels].map(([k,v])=>row(k,peso(v))).join('')||'<p>No collections yet.</p>'}</details></section>`
  view.innerHTML='<h1>'+esc(d.title)+'</h1>'+(page==='Cycle'?cycle:page==='Stock'?stock:'<section><h2>Activity · '+d.rows.length+'</h2>'+log(d)+'</section>')
 }
 function toggleQuick(open){
@@ -142,58 +224,226 @@ box.onchange=e=>{
  group.open=false
  group.querySelector('summary').focus()
 }
-function entry(kind){
- const d=data,t=totals(d.rows,d.goal),stock=['Sale','Produce','Write-off'].includes(kind)
- const product=kind==='Produce'?field('product','Product'):choices('product','Product',[...t.stock].filter(([,v])=>v).map(([k,v])=>[k,k+' ('+v+' left)']))
- if(stock&&kind!=='Produce'&&![...t.stock.values()].some(Boolean))throw Error('Add stock first.')
- let html=(stock?product+field('qty','Units','number','min="1" max="999999" inputmode="numeric"'):'')+(['Produce','Write-off'].includes(kind)?'':money(kind==='Sale'?'Total collected (₱)':'Amount (₱)'))
- if(['Expense','Write-off'].includes(kind))html+=field('note','Description or reason')
- if(kind==='Sale')html+=choices('note','Paid via',['Cash','GCash','Maya','Bank transfer'].map(v=>[v,v]))
- if(kind==='Return')html='<p>Confirm only money received by '+esc(d.provider)+'. Outstanding '+peso(t.due)+'</p>'+html
- if(kind==='Close'){
- check(d.rows,d.goal,{kind})
- html=split(d,t)+'<p>Confirm savings were set aside and both partners were paid. This locks the cycle.</p>'+(t.due?'<label><input style="width:auto;vertical-align:middle" type="checkbox" required> I accept the '+peso(t.due)+' capital loss.</label>':'')
+const tick=(key,label)=>'<label class="tick"><input type="checkbox" name="'+key+'">'+label+'</label>'
+const channels=['Cash','GCash','Maya','Bank transfer']
+const payment=credit=>choices('channel','Payment channel',[...channels,...(credit?['Credit']:[])].map(v=>[v,v]))+'<div id="receipt"></div>'
+function showPayment(form){
+ const channel=form.elements.channel.value
+ $('receipt').innerHTML=channel==='Cash'?'':channel==='Credit'?field('customer','Customer name'):field('reference','Digital receipt reference')
+}
+function sale(){
+ const d=data,t=totals(d.rows,d.goal),options=[...t.stock].filter(([,q])=>q>0).map(([p,q])=>[p,p+' · '+q+' left'])
+ if(!options.length)throw Error('Add stock before recording sales.')
+ let count=0
+ modal('Record sale','<div id="lines"></div>'+btn('Line','+ Add product')+payment(true)+tick('discounted','Discount applied')+'<div id="discount"></div><div id="total" class="bill" aria-live="polite"></div>',async f=>{
+  const bill=calculate()
+  if(f.discounted&&(!bill.discount||!f.reason))throw Error('Enter a discount and reason.')
+  if(f.channel==='Credit'&&!f.customer)throw Error('Enter a customer name.')
+  await post(d,{kind:'Sale',...bill,channel:f.channel,customer:f.customer||'',reference:f.reference||'',note:f.reason||''})
+ },'Save sale')
+ const form=box.querySelector('form')
+ function add(){
+  if($('lines').childElementCount>=12){$('err').textContent="Up to 12 products per sale.";return}
+  const n=++count
+  $('lines').insertAdjacentHTML('beforeend','<div class="line" data-n="'+n+'">'+choices('product'+n,'Product',options)+'<div class="actions">'+field('price'+n,'Unit price (₱)','number','min=".01" step=".01" inputmode="decimal"')+field('qty'+n,'Quantity','number','min="1" max="999999" inputmode="numeric"')+'</div><div class="row"><output></output><button type="button" data-do="Remove" class="alt">Remove</button></div></div>')
+  update()
  }
- modal(kind,html,async f=>{
- if(kind==='Expense'&&!f.note)throw Error('Enter a description.')
- if(f.product==='')throw Error('Enter a product.')
- const r={kind,amount:cents(f.amount||0),qty:Number(f.qty||0),product:f.product||'',note:f.note||'',uid:user.uid,by:owner()?d.provider:d.names[d.members.indexOf(user.uid)],time:Date.now()}
- await runTransaction(db,async tx=>{
- const live=(await tx.get(ref)).data()
- if(live.cycle!==d.cycle||live.rows.length!==d.rows.length)throw Error('Ledger changed. Reopen and review.')
- check(live.rows,live.goal,r)
- if(kind==='Close'){
- tx.set(doc(ref,'history',String(d.cycle)),{...live,closed:r.time})
- tx.update(ref,{cycle:d.cycle+1,rows:[]})
- }else tx.update(ref,{rows:[...live.rows,r]})
+ function calculate(){
+  const items=[...form.querySelectorAll('.line')].map(line=>{
+   const n=line.dataset.n,price=cents(form.elements['price'+n].value),qty=Number(form.elements['qty'+n].value)
+   line.querySelector('output').textContent=peso(price*qty)
+   line.querySelector('button').hidden=$('lines').childElementCount===1
+   return {product:form.elements['product'+n].value,price,qty}
+  })
+  const type=form.elements.method?.value||'Fixed',value=cents(form.elements.adjustment?.value||0)
+  return {items,type,value,...invoice(items,type,value)}
+ }
+ function update(){
+  try{
+   const b=calculate()
+   $('total').innerHTML=row('Subtotal',peso(b.subtotal))+(b.discount?row('Discount',peso(-b.discount)):'')+row('Grand total',peso(b.amount))
+  }catch(e){$('total').textContent=e.message}
+ }
+ form.addEventListener('click',e=>{
+  const a=e.target.dataset.do
+  if(a==='Line')add()
+  if(a==='Remove'){e.target.closest('.line').remove();$('err').textContent='';update()}
+  if(['Line','Remove'].includes(a))dirty=true
  })
- box.close();toast(kind==='Close'?'Cycle settled':'Entry saved')
- },kind==='Close'?'Confirm & close cycle':'Save '+kind.toLowerCase())
+ form.addEventListener('change',e=>{
+  if(e.target.name==='channel')showPayment(form)
+  if(e.target.name==='discounted')$('discount').innerHTML=e.target.checked?choices('method','Discount type',[['Fixed','Peso amount'],['Percent','Percentage']])+field('adjustment','Discount value','number','min=".01" step=".01" inputmode="decimal"')+field('reason','Reason or promotion'):''
+  update()
+ })
+ form.addEventListener('input',update)
+ add()
+}
+function collect(id){
+ const d=data,debt=totals(d.rows,d.goal).debts.get(id)
+ modal('Collect from '+debt.customer,row('Outstanding',peso(debt.left))+money('Payment (₱)')+payment(false),f=>post(d,{kind:'Collection',amount:cents(f.amount),target:id,channel:f.channel,reference:f.reference||''}),'Record payment')
+ const form=box.querySelector('form')
+ form.addEventListener('change',e=>{if(e.target.name==='channel')showPayment(form)})
+}
+async function archived(current=ref){
+ return (await getDocs(collection(current,'history'))).docs.map(s=>s.data()).sort((a,b)=>b.cycle-a.cycle)
+}
+function savings(list){
+ const result=[0,0]
+ for(const d of list){
+  const t=totals(d.rows,d.goal)
+  result.forEach((_,i)=>result[i]+=t.saving-t.withdrawn[i])
+ }
+ return result
+}
+async function post(d,fields){
+ if(!data||d.cycle!==data.cycle||d.rows.length!==data.rows.length)throw Error('Ledger changed. Reopen and review.')
+ const current=ref
+ const r={amount:0,qty:0,product:'',note:'',...fields,uid:user.uid,by:owner()?d.provider:d.names[d.members.indexOf(user.uid)],time:Date.now()}
+ const balances=d.balances||(d.cycle===1?[0,0]:savings(await archived(current)))
+ await runTransaction(db,async tx=>{
+  const live=(await tx.get(current)).data()
+  if(live.cycle!==d.cycle||live.goal!==d.goal||live.rows.length!==d.rows.length||live.members.join()!==d.members.join())throw Error('Ledger changed. Reopen and review.')
+  check(live.rows,live.goal,r,balances)
+  if(r.kind==='Close'){
+   const t=totals(live.rows,live.goal)
+   const opening=r.carry&&t.due?[{...r,kind:'Capital',amount:t.due,note:'Carried forward'}]:[]
+   tx.set(doc(current,'history',String(d.cycle)),{...live,closed:r.time,carried:opening.length?t.due:0})
+   tx.update(current,{cycle:d.cycle+1,rows:opening,lastArchive:String(d.cycle),balances:balances.map((b,i)=>b+t.saving-t.withdrawn[i])})
+  }else tx.update(current,{rows:[...live.rows,r]})
+ })
+ box.close();toast(r.kind==='Request'?'Sent for approval':r.kind==='Close'?'Cycle settled':'Entry saved')
+}
+function entry(kind){
+ const d=data,t=totals(d.rows,d.goal)
+ const products=[...t.stock].filter(([,q])=>q>0).map(([p,q])=>[p,p+' · '+q+' left'])
+ let html=''
+ if(kind==='Write-off'&&!products.length)throw Error('Add stock first.')
+ if(kind==='Produce'||kind==='Write-off')html=(kind==='Produce'?field('product','Product'):choices('product','Product',products))+field('qty','Quantity','number','min="1" max="999999" inputmode="numeric"')
+ else if(kind==='Close'){
+  if(t.credit||t.pending.length)throw Error('Resolve approvals and outstanding credit first.')
+  html=split(d,t)+(t.due&&t.cash>=t.due?tick('carry','Carry '+peso(t.due)+' into the next cycle instead of returning it'):'')+
+  (t.due>t.cash?'<p>Return available funds before accepting a shortfall.</p><label class="tick"><input type="checkbox" required>I accept the remaining capital loss</label>':'')+
+  '<label class="tick"><input type="checkbox" required>I confirm savings and payouts. Close and lock this cycle.</label>'
+ }else if(kind==='Count')html=row('Expected funds across channels',peso(t.cash))+money('Actual funds including digital (₱)','min="0"')
+ else html=money('Amount (₱)')
+ if(kind==='Produce')html+='<label>Expected unit price (₱, optional)<input type="number" name="estimate" step=".01" min=".01" max="99999999" inputmode="decimal"></label>'
+ if(kind==='Expense')html+=choices('category','Category',['Ingredients','Packaging','Transportation','Utilities','Equipment','Other'].map(x=>[x,x]))
+ if(kind==='Return')html+=row('Outstanding',peso(t.due))+'<label class="tick"><input type="checkbox" required>Capital received by '+esc(d.provider)+'</label>'
+ if(['Expense','Write-off'].includes(kind))html+=field('note','Description or reason')
+ if(kind==='Write-off')html+='<p>'+(owner()?'Confirm to remove these units from stock.':'The provider must approve this adjustment.')+'</p>'
+ modal(kind==='Count'?'Reconcile funds':kind,html,f=>{
+  if(f.product===''||f.note==='')throw Error('Complete the description.')
+  const r={kind,amount:cents(f.amount||0),product:f.product||'',qty:Number(f.qty||0),note:f.note||''}
+  if(kind==='Produce'&&f.estimate)r.estimate=cents(f.estimate)
+  if(kind==='Count')r.note='Difference '+peso(r.amount-t.cash)
+  if(kind==='Expense')r.category=f.category
+  if(kind==='Close')r.carry=!!f.carry
+  if(kind==='Write-off'&&!owner()){r.kind='Request';r.action=kind}
+  return post(d,r)
+ },kind==='Close'?'Close cycle':kind==='Write-off'?(owner()?'Confirm write-off':'Request approval'):'Save')
+}
+function describe(r,d){
+ const label=r.action||r.kind
+ const detail=[r.product,r.qty?'× '+r.qty:'',r.category,r.customer,r.channel,r.reference,r.note].filter(Boolean)
+ if((r.action||r.kind)==='Withdrawal')detail.unshift(d.names[r.slot])
+ if((r.action||r.kind)==='Void'||r.kind==='Approve'||r.kind==='Reject'||r.kind==='Collection')detail.unshift('#'+(r.target+1))
+ return row([label,...detail].join(' · '),r.amount?peso(r.amount):'')+
+ (r.items||[]).map(i=>row(i.product+' × '+i.qty+' @ '+peso(i.price),peso(i.qty*i.price))).join('')+
+ (r.discount?row(r.type==='Percent'?'Discount '+r.value/100+'%':'Discount',peso(-r.discount)):'')
+}
+function log(d){
+ const state=resolve(d.rows)
+ return d.rows.map((r,i)=>{
+  if(!owner()&&(['Capital','Return','Count'].includes(r.kind)||(r.kind==='Request'&&r.uid!==user.uid)||((r.kind==='Withdrawal'||r.action==='Withdrawal')&&data.members[r.slot]!==user.uid)))return ''
+  const q=state.requests.get(i),canVoid=(owner()||r.uid===user.uid)&&!d.closed&&state.active.some(x=>x.index===i)&&!r.carry
+  const status=state.voided.has(i)?' · Voided':q?' · '+(q.decision?q.decision.kind==='Approve'?'Approved':'Rejected':'Pending'):''
+  return '<details class="record"><summary>#'+(i+1)+' · '+esc(r.action||r.kind)+status+' '+(r.amount?peso(r.amount):'')+'<br><small>'+esc(r.by)+' · '+date(r.time)+' · '+new Date(r.time).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})+'</small></summary>'+describe(r,d)+(canVoid?btn('void-'+i,owner()?'Void entry':'Request void'):'')+'</details>'
+ }).reverse().join('')||'<p>No entries yet.</p>'
+}
+function requestVoid(i){
+ const d=data
+ modal('Void entry #'+(i+1),describe(d.rows[i],d)+field('reason','Reason for void')+'<p>The original remains visible. '+(owner()?'Confirm to reverse this entry now.':'The provider must approve this reversal.')+'</p>',f=>{
+  if(!f.reason)throw Error('Provide a reason.')
+  return post(d,{...(owner()?{kind:'Void'}:{kind:'Request',action:'Void'}),target:i,note:f.reason})
+ },owner()?'Confirm void':'Submit request')
+}
+function approvals(){
+ const d=data
+ modal('Review requests',totals(d.rows,d.goal).pending.map(q=>'<div class="bill"><b>'+esc(q.by)+' · #'+(q.index+1)+'</b>'+describe(q,d)+(q.action==='Void'?describe(d.rows[q.target],d):'')+(btn('approve-'+q.index,'Approve',false)+btn('reject-'+q.index,'Reject'))+'</div>').join('')||'<p>No requests pending.</p>')
+}
+function decision(kind,i){
+ const d=data,q=d.rows[i]
+ if(q?.kind!=='Request'||!totals(d.rows,d.goal).pending.some(r=>r.index===i))throw Error('Reopen approvals to refresh requests.')
+ modal(kind+' request #'+(i+1),describe(q,d)+(q.action==='Void'?describe(d.rows[q.target],d):'')+field('reason','Review note'),f=>{
+  if(!f.reason)throw Error('Provide a review note.')
+  return post(d,{kind,target:i,note:f.reason})
+ },kind)
 }
 async function history(){
- const current=ref
- const list=(await getDocs(collection(ref,'history'))).docs.map(s=>s.data()).sort((a,b)=>b.cycle-a.cycle)
- if(!user||current!==ref)return
- let savings=0
- const html=list.map(d=>{
- const t=totals(d.rows,d.goal);savings+=t.saving
- return '<details><summary>Cycle '+d.cycle+' · '+date(d.closed)+'</summary>'+split(d,t)+log(d)+'</details>'
- }).join('')
- modal('Closed cycles',row('Lifetime savings per partner',peso(savings))+(html||'<p>No closed cycles yet.</p>'))
+ const current=ref,list=await archived(current)
+ if(current!==ref||!data)return
+ const d=data,t=totals(d.rows,d.goal),balances=savings(list)
+ modal('Cycles & savings',(d.custody?row('Held by',d.custody):'')+(d.target?row('Goal per partner',peso(d.target)):'')+d.names.map((n,i)=>owner()||d.members[i]===user.uid?row(n,peso(balances[i]-t.withdrawn[i])):'').join('')+
+ '<small>Available savings exclude the open cycle’s projected contribution.</small>'+btn('Withdraw',owner()?'Withdraw savings':'Request withdrawal')+(owner()?btn('Settings','Savings settings'):'')+
+ list.map(h=>'<details><summary>Cycle '+h.cycle+' · '+date(h.closed)+'</summary>'+split(h,totals(h.rows,h.goal))+log(h)+'</details>').join(''))
 }
-function team(){
- modal('Partner access','<p>Share this workspace ID with your partners.</p><code>'+esc(ref.id)+'</code><p>Ask each partner for their account ID from Join. Clear a field to revoke access.</p>'+data.names.map((n,i)=>'<label>'+esc(n)+'<input name="p'+i+'" value="'+esc(data.members[i]||'')+'" pattern="[A-Za-z0-9_-]{1,128}"></label>').join(''),async f=>{
- if(f.p0&&f.p0===f.p1||[f.p0,f.p1].includes(user.uid))throw Error('Use distinct partner IDs.')
- await runTransaction(db,async tx=>{await tx.get(ref);tx.update(ref,{members:[f.p0,f.p1]})})
- box.close();toast('Access updated')
- })
+function settings(){
+ const current=ref
+ modal('Savings settings',field('custody','Held by','text','value="'+esc(data.custody||data.provider)+'"')+money('Savings goal per person (₱, zero to disable)','min="0" value="'+((data.target||0)/100)+'"')+field('goal','Contribution per person per cycle (₱)','number','min="0" max="99999999" step=".01" value="'+data.goal/100+'"')+'<p>Changes apply to the open cycle and future cycles.</p>',async f=>{
+  if(!f.custody)throw Error('Enter the person or account holding savings.')
+  await runTransaction(db,async tx=>{
+   const live=(await tx.get(current)).data()
+   if(live.cycle!==data.cycle)throw Error('Reopen settings after settlement.')
+   tx.update(current,{custody:f.custody,target:cents(f.amount),goal:cents(f.goal)})
+  })
+  box.close();toast('Settings saved')
+ },'Confirm')
+}
+function withdraw(){
+ const d=data
+ modal('Withdraw savings',choices('slot','Partner',d.names.map((n,i)=>[String(i),n]).filter(([i])=>owner()||d.members[i]===user.uid))+money('Amount (₱)')+field('reason','Purpose')+'<p>'+(owner()?'Confirm that savings have been released.':'Your provider must confirm release of savings.')+'</p>',f=>{
+  if(!f.reason)throw Error('Enter a purpose.')
+  return post(d,{...(owner()?{kind:'Withdrawal'}:{kind:'Request',action:'Withdrawal'}),slot:Number(f.slot),amount:cents(f.amount),note:f.reason})
+ },owner()?'Confirm release':'Request approval')
+}
+async function reports(){
+ const current=ref,list=await archived(current)
+ if(current!==ref||!data)return
+ const cycles=[data,...list]
+ const records=cycles.flatMap(d=>totals(d.rows,d.goal).active.map(r=>({...r,cycle:d.cycle})))
+ function report(period){
+  const filtered=records.filter(r=>{
+   const today=new Date(),at=new Date(r.time)
+   if(period==='Cycle')return r.cycle===data.cycle
+   if(period==='Lifetime')return true
+   if(at.getFullYear()!==today.getFullYear())return false
+   return period==='Year'||(at.getMonth()===today.getMonth()&&(period==='Month'||at.getDate()===today.getDate()))
+  })
+  const sum=k=>filtered.reduce((v,r)=>v+(r.kind===k?r.amount:0),0)
+  const sales=sum('Sale'),cost=sum('Expense'),products=new Map(),categories=new Map()
+  for(const r of filtered){
+   if(r.kind==='Sale')for(const i of r.items||[r])products.set(i.product,(products.get(i.product)||0)+i.qty)
+   if(r.kind==='Expense'){const k=r.category||'Other';categories.set(k,(categories.get(k)||0)+r.amount)}
+  }
+  return row('Sales',peso(sales))+row('Expenses',peso(cost))+row('Profit',peso(sales-cost))+row('Margin',sales?((sales-cost)/sales*100).toFixed(1)+'%':'—')+row('Break-even gap',peso(Math.max(0,cost-sales)))+row('Capital received',peso(sum('Capital')))+row('Capital returned',peso(sum('Return')))+row('Capital recovery',sum('Capital')?(sum('Return')*100/sum('Capital')).toFixed(1)+'%':'—')+
+   '<h2>Units sold</h2>'+[...products].sort((a,b)=>b[1]-a[1]).map(([p,q])=>row(p,q)).join('')+'<h2>Expenses</h2>'+[...categories].map(([p,q])=>row(p,peso(q))).join('')
+ }
+ modal('Business reports',['Cycle','Today','Month','Year','Lifetime'].map((p,i)=>'<details '+(i?'':'open')+'><summary>'+p+'</summary>'+report(p)+'</details>').join('')+
+ data.names.map((n,i)=>row(n+' · paid out',peso(list.reduce((a,h)=>a+totals(h.rows,h.goal).pay[i],0)))).join('')+btn('Export','Export ledger CSV')+btn('Count','Reconcile funds'))
+ box.querySelector('[data-do=Export]').onclick=()=>{
+  const csv=[['Cycle','Date','Entry','Recorded by','Amount PHP','Product / detail','Channel','Reference','Note','Event number','Related entry','Action','Discount PHP','Customer','Category'],...cycles.flatMap(d=>d.rows.map(r=>[d.cycle,new Date(r.time).toISOString(),r.kind,r.by,r.amount/100,(r.items||[r]).map(i=>i.product?i.product+' x '+i.qty:'').join(' / '),r.channel,r.reference,r.note,d.rows.indexOf(r)+1,r.target==null?'':r.target+1,r.action,(r.discount||0)/100,r.customer,r.category]))]
+  const quote=v=>'"'+String(v??'').replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"'
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob(['\ufeff'+csv.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv'}))
+  link.download='Seedly-ledger.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+ }
 }
 $('menu').onclick=e=>{
  e.stopPropagation()
  if(busy)return
  toggleQuick(false)
- const item=(key,title)=>btn(key,icon(key)+title)
- drawer.innerHTML='<img src="icon-512.png" alt="Seedly">'+(user?'<p>'+esc(user.displayName)+'</p>'+item('Account','My profile')+(data?item('History','Cycles & savings')+(owner()?item('Team','Partner access'):''):'')+item('Join','Join a business')+item('Own','My workspace'):'')+item('Install','Install app')+item('Refresh','Refresh')+(user?item('Exit','Sign out'):'')
+ const item=(key,title)=>btn(key,icon(({Reports:'Activity',Create:'Add',Approvals:'Stock'})[key]||key)+title)
+ drawer.innerHTML='<img src="icon-512.png" alt="Seedly">'+(user?item('Own','Businesses')+item('Create','Add business')+item('Account','My profile')+(data?(owner()?item('Reports','Reports & export')+item('Approvals','Approvals'):'')+item('History','Cycles & savings')+(owner()?item('Team','Partner access'):''):'')+item('Join','Join a business'):'')+item('Install','Install app')+item('Refresh','Refresh')+(user?item('Exit','Sign out'):'')
  drawer.showModal()
  drawer.focus({preventScroll:true})
 }
@@ -210,7 +460,22 @@ document.addEventListener('click',e=>{
  if(a==='Keep'){$('err').textContent='';return}
  if(a==='Discard'){dirty=false;box.close();return}
  attempt(async()=>{
+ const [action,x,y]=a.split('-')
+ if(['Capital','Return','Close','Settings','Count','Reports','Team','Approvals','Invite','Revoke','approve','reject','assign','deny','unlink'].includes(action)&&(!data||!owner()))throw Error('Provider access only.')
+ if(action==='space')return watch(spaces[Number(x)].id)
+ if(['assign','unlink','deny'].includes(action))return membership(action,Number(x),Number(y))
+ if(action==='void')return requestVoid(Number(x))
+ if(action==='collect')return collect(Number(x))
+ if(action==='approve'||action==='reject')return decision(action==='approve'?'Approve':'Reject',Number(x))
  switch(a){
+ case 'Line':case 'Remove':case 'Export':return
+ case 'Invite':return invitation(true)
+ case 'Revoke':return invitation(false)
+ case 'Sale':return sale()
+ case 'Reports':return reports()
+ case 'Approvals':return approvals()
+ case 'Withdraw':return withdraw()
+ case 'Settings':return settings()
  case 'Add':return toggleQuick(quick.hidden)
  case 'Cycle':case 'Stock':case 'Activity':page=a;render();window.scrollTo(0,0);return
  case 'Account':return profile()
@@ -230,8 +495,8 @@ document.addEventListener('click',e=>{
  case 'Refresh':try{await refresh()}catch{throw Error('Could not refresh. Check your connection and retry.')}return
  case 'Create':return setup()
  case 'Team':return team()
- case 'Own':return watch(user.uid)
- case 'Join':return modal('Join a business','<p>Give this account ID to the provider.</p><code>'+esc(user.uid)+'</code>'+field('id','Workspace ID'),f=>watch(f.id),'Join')
+ case 'Own':return businesses()
+ case 'Join':return join()
  case 'History':return history()
  default:return entry(a)
  }

@@ -19,3 +19,43 @@ rows[3].amount=60000
 rows[4].amount=80000
 check(rows,10000,close)
 assert.equal(totals(rows,10000).due,20000)
+
+import {invoice,resolve} from './ledger.mjs'
+const items=[{product:'A',price:1000,qty:2},{product:'B',price:2500,qty:3}]
+const bill=invoice(items,'Percent',1250)
+assert.deepEqual(bill,{subtotal:9500,discount:1188,amount:8312})
+assert.equal(invoice(items,'Fixed',500).amount,9000)
+assert.throws(()=>invoice(items,'Percent',10000))
+const stock=[{kind:'Produce',product:'A',qty:2},{kind:'Produce',product:'B',qty:3}]
+const ticket={kind:'Sale',channel:'GCash',items,type:'Percent',value:1250,...bill}
+assert.throws(()=>check(stock,0,ticket),/reference/)
+ticket.reference='123'
+check(stock,0,ticket)
+assert.throws(()=>check(stock,0,{...ticket,items:[items[0],items[0]],...invoice([items[0],items[0]],'Percent',1250)}),/stock/)
+const sales=[...stock,ticket]
+const voided={kind:'Void',target:2,uid:'provider'}
+check(sales,0,voided)
+assert.equal(totals([...sales,voided],0).sales,0)
+const pending=[...sales,{kind:'Request',action:'Void',uid:'partner',target:2}]
+const approve={kind:'Approve',target:3,uid:'provider'}
+assert.equal(totals(pending,0).sales,8312)
+assert.throws(()=>check(pending,0,close))
+assert.throws(()=>check(pending,0,{...approve,uid:'partner'}))
+check(pending,0,approve)
+assert.equal(totals([...pending,approve],0).stock.get('B'),3)
+assert.equal(totals([...pending,{...approve,kind:'Reject'}],0).sales,8312)
+assert.throws(()=>check([...pending,approve],0,approve))
+const debts=[...stock,{...ticket,channel:'Credit'}]
+assert.equal(totals(debts,0).cash,0)
+assert.throws(()=>check(debts,0,close))
+debts.push({kind:'Collection',channel:'Cash',amount:3000,target:2})
+assert.equal(totals(debts,0).credit,5312)
+assert.throws(()=>check(debts,0,voided))
+assert.throws(()=>check(debts,0,{kind:'Collection',amount:6000,target:2}))
+const withdrawal={kind:'Withdrawal',slot:1,amount:50}
+assert.throws(()=>check([],0,withdrawal,[100,0]))
+check([],0,withdrawal,[0,50])
+assert.equal(totals([withdrawal],0).withdrawn[1],50)
+assert.equal(totals([...stock,{kind:'Write-off',qty:1,product:'A'}],0).stock.get('A'),1)
+check([{kind:'Capital',amount:5000},...sales],0,{...close,carry:true})
+console.log('Ledger tests passed')

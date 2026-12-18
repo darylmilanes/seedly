@@ -1,19 +1,30 @@
-# Seedly v1.1
+# Seedly v1.2
 
-Publish firestore.rules in the default Firestore database of seedly-124c4. Enable Email/Password and Google in Authentication and add the hosting hostname to Authorized domains. Serve the root of main with GitHub Pages. No build required. Use HTTPS and an internet connection. On iPhone use Safari → Share → Add to Home Screen.
+Mobile business ledger for one provider and two operating partners per business. Accounts can participate in multiple independent businesses. Serve the repository root from GitHub Pages over HTTPS. No build step or paid backend is needed for the app code.
 
-The provider creates a business. Each partner signs in, chooses Join and shares their account ID privately with the provider. In Menu → Partner access the provider saves the IDs in the correct slots and shares the workspace ID. Partners then enter it under Join.
+## Upgrade from v1.1
 
-Record funding, expenses and quantities produced. Enter the total collected per sale, not the unit price. Use write-offs for damaged or free units. Record actual capital returns including unused cash. When stock reaches zero the provider reviews and confirms the payouts and starts a fresh cycle. Profit equals collected sales minus expenses. Savings take priority up to the configured amount each. Odd remaining centavos go to partner one. A shortfall requires explicit acceptance by the provider after available cash is returned.
+1. In Firebase project seedly-124c4, open the default Firestore database and publish the complete firestore.rules file. Keep other applications’ rules if the database is shared. GitHub Pages does not publish Firebase rules. Update all devices before recording transactions. Older clients cannot interpret multi-line sales or reversals.
+2. In Firebase Authentication enable Email/Password and Google and authorize darylmilanes.com. Serve main at /seedly/. Open the site online and check the v1.2 label. Use Refresh from the menu. On iPhone use Safari → Share → Add to Home Screen.
+3. The original ledger stays at its existing path. New businesses use generated document IDs and an owner field. No manual data migration. Closed cycles stay locked. Do not revert to a v1.1 writer after entering new data. Back up the database before any rollback. The CSV is a transaction log, not a restorable database backup.
+4. Test with a spare business and separate accounts before using live money. Check access denial for an unrelated account, code expiry and revocation, partner write restrictions, approval history, sales, and settlement. Run node test.mjs for local arithmetic checks.
 
-For small trusted teams. Each cycle fits in one Firestore document. Rules restrict partner writes to appending entries. Inventory and cash checks run in the client, and the provider controls the active document. Verify entries before saving. No editing, credit sales, withdrawals or automatic money transfers. Lifetime savings show contributions. Run node test.mjs to check arithmetic.
+## Workspaces and roles
 
-## v1.1 upgrade
+Use Menu → Add business, or Businesses to switch. Each workspace has separate inventory, cycles, savings, and access. Provider → Partner access → Generate code. Share the eight characters privately. Codes expire in seven days or on revocation. The partner signs in and submits the code in Join a business. The provider verifies identity and assigns a free partner slot. After approval the partner opens Businesses. Revoking a code stops new requests. Remove existing access separately.
 
-The sidebar follows Unfold365 with no preselected item. Tab to navigate, use Escape or tap blank space to dismiss. Use + for stock and money entries. The provider reviews settlements under Cycle. Closed cycles are in the menu. Profile edits affect your Firebase Auth name. The ledger retains the business names assigned at setup for attribution. Partner entries remain append-only. The ledger uses device timestamps. Keep a network connection for the Firebase SDK, sign-in and data. Refresh checks for a worker update without clearing saved accounts or business records.
+Providers alone manage membership, approve or reject requests, issue and recover capital, reconcile funds, export reports, manage savings and close cycles. Providers confirm their own adjustments directly. Partners record stock, expenses, sales and collections. They can request a void of their own active entry, a stock write-off or withdrawal of their own savings. The provider reviews requests in Approvals. Only approval changes balances. Activity preserves original entries and review notes. Voids reverse complete transactions. Reverse dependent collections before voiding a credit sale. Opening carryovers and closed cycles cannot be voided.
 
-Changed index.html, app.js, sw.js and README.md. Added styles.css and ui.js. Manifest, icons, ledger calculations, tests and Firestore rules are unchanged. No data migration required. For rollback restore v1.0 with a fresh worker cache name.
+Dashboard visibility is role-specific. Firestore restricts privileged writes and membership. Ledger documents are shared with both authorized partners, so hidden figures are not confidential from them. For small trusted teams. Entry arithmetic, available inventory, payout calculations and settlement checks run in the client. Timestamps use the device clock. A single active cycle must fit within the Firestore document size limit. Online access required. The worker caches only the app shell.
 
-For Google sign-in open Firebase Console → seedly-124c4 → Authentication → Settings → Authorized domains → Add domain. Enter darylmilanes.com without protocol or path. Only add additional hostnames if actually used. Keep the Firebase authDomain as seedly-124c4.firebaseapp.com. GitHub Pages serves the app at https://darylmilanes.com/seedly/ from main, root. Preserve any unrelated database rules when deploying.
+## Recording and settlement
 
-Suggested commit message — Apply Seedly v1.1 mobile layout and explain Google domain errors
+Use + to enter stock and costs. For sales enter unit price and whole quantity per line, up to 12 lines, with a fixed peso or percentage discount on the entire ticket. The app rounds the discount once to centavos. Enter digital receipt references or a customer name for credit. Record partial collections from Receivables. Funds on hand include digital balances and exclude uncollected sales. Reports use the transaction device's local calendar and expense recognition at entry. Activity includes voided events. Reports omit their financial effect. Credit collections never count as a second sale.
+
+When all stock is accounted for, resolve requests and credit, then confirm actual returns or carry outstanding capital into the next cycle. A shortfall requires the provider to return available funds and acknowledge the loss. Savings take priority up to the configured per-person contribution, limited to half of profit. The remaining profit is split equally with an odd centavo going to the first partner. Withdrawals use previously settled savings and do not affect operating cash. No automatic money movement.
+
+## Release contents
+
+Changed index.html, app.js, ledger.mjs, styles.css, sw.js, firestore.rules, test.mjs and README.md. Unchanged ui.js, manifest.webmanifest, icon-192.png, icon-512.png and favicon.ico.
+
+Suggested commit message — Seedly v1.2 multi-business ledgers, itemized sales and provider approvals

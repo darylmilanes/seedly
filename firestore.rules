@@ -1,31 +1,115 @@
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
+  function signed() { return request.auth != null; }
+  function uid() { return request.auth.uid; }
+  function business(id) {
+   return get(/databases/$(database)/documents/businesses/$(id)).data;
+  }
+  function provider(id,d) { return signed() && d.get('owner',id) == uid(); }
+  function member(d) { return signed() && uid() in d.members; }
+  function owns(id) { return provider(id,business(id)); }
+  function invitation(code) {
+   return get(/databases/$(database)/documents/seedlyCodes/$(code)).data;
+  }
+  match /seedlyCodes/{code} {
+   allow get: if signed();
+   allow create: if signed() && code.matches('[A-Z2-9]{8}')
+    && request.resource.data.keys().hasOnly(['space','expires'])
+    && owns(request.resource.data.space)
+    && request.resource.data.expires is timestamp
+    && request.resource.data.expires > request.time
+    && request.resource.data.expires < request.time + duration.value(8,'d');
+   allow delete: if signed() && owns(resource.data.space);
+  }
   match /businesses/{id} {
-   function owner() { return request.auth != null && request.auth.uid == id; }
-   function partner(d) { return request.auth != null && request.auth.uid in d.members; }
-   function appendEntry() {
-    let d = request.resource.data;
-    let n = resource.data.rows.size();
-    let r = d.rows[n];
-    return d.diff(resource.data).affectedKeys().hasOnly(['rows'])
-      && d.rows == resource.data.rows.concat([r])
-      && r.keys().hasOnly(['uid','by','amount','qty','note','kind','product','time'])
-      && r.uid == request.auth.uid && r.by == (request.auth.uid == d.members[0] ? d.names[0] : d.names[1])
-      && r.kind in ['Produce','Sale','Expense','Write-off']
-      && r.amount is int && r.amount >= 0 && r.amount <= 9999999900
-      && r.qty is int && r.qty >= 0 && r.qty <= 999999
-      && r.note is string && r.note.size() <= 60
-      && r.product is string && r.product.size() <= 60 && r.time is int
-      && (r.kind == 'Expense' ? r.qty == 0 && r.product == '' : r.qty > 0 && r.product.size() > 0)
-      && (r.kind in ['Expense','Sale'] ? r.amount > 0 : r.amount == 0);
+   function text(x) { return x is string && x.size()>0 && x.size()<=120; }
+   function validBusiness(d) {
+    return id.size()==20 && d.owner==uid() && d.rows==[] && d.cycle==1
+     && d.keys().hasOnly(['title','owner','provider','members','names','goal','rows','cycle'])
+     && text(d.title) && text(d.provider) && d.members==['','']
+     && d.names is list && d.names.size()==2 && text(d.names[0]) && text(d.names[1])
+     && d.goal is int && d.goal>=0 && d.goal<=9999999900;
    }
-   allow get: if owner() || partner(resource.data);
-   allow create: if owner();
-   allow update: if owner() || (partner(resource.data) && appendEntry());
+   function item(lines,i) {
+    return lines.size()<=i || (lines[i] is map && lines[i].keys().hasOnly(['product','price','qty'])
+     && text(lines[i].product) && lines[i].price is int && lines[i].price>0
+     && lines[i].price<=9999999900 && lines[i].qty is int && lines[i].qty>0 && lines[i].qty<=999999);
+   }
+   function tender(r) {
+    return r.channel=='Cash' || (r.channel in ['GCash','Maya','Bank transfer'] && text(r.reference));
+   }
+   function sale(r) {
+    return r.amount>0 && r.items is list && r.items.size()>0 && r.items.size()<=12
+     && (tender(r) || (r.channel=='Credit' && text(r.customer)))
+     && r.discount is int && r.discount>=0 && r.subtotal is int && r.subtotal==r.amount+r.discount
+     && r.type in ['Fixed','Percent'] && r.value is int && r.value>=0
+     && (r.discount==0 || text(r.note))
+     && item(r.items,0) && item(r.items,1) && item(r.items,2) && item(r.items,3)
+     && item(r.items,4) && item(r.items,5) && item(r.items,6) && item(r.items,7)
+     && item(r.items,8) && item(r.items,9) && item(r.items,10) && item(r.items,11);
+   }
+   function validRequest(r,d) {
+    return text(r.note) && ( (r.action=='Void' && r.target is int && r.target>=0 && r.target<d.rows.size() && d.rows[r.target].uid==uid())
+     || (r.action=='Write-off' && r.qty>0 && text(r.product))
+     || (r.action=='Withdrawal' && r.amount>0 && r.slot in [0,1] && d.members[r.slot]==uid()));
+   }
+   function partnerEvent(r,d) {
+    return member(d) && r.by==d.names[uid()==d.members[0]?0:1]
+     && r.keys().hasOnly(['kind','uid','by','time','note','amount','product','qty','items','channel',
+       'reference','customer','subtotal','discount','type','value','action','target','slot','category','estimate'])
+     && (r.kind=='Request' || !('action' in r))
+     && (r.kind=='Sale' || !('items' in r))
+     && ((r.kind=='Expense' && text(r.note) && r.amount>0 && text(r.category))
+      || (r.kind=='Produce' && r.get('estimate',0) is int && r.qty>0 && text(r.product))
+      || (r.kind=='Collection' && tender(r) && r.amount>0 && r.target is int
+          && r.target>=0 && r.target<d.rows.size() && d.rows[r.target].kind=='Sale'
+          && d.rows[r.target].channel=='Credit')
+      || (r.kind=='Request' && validRequest(r,d))
+      || (r.kind=='Sale' && sale(r)));
+   }
+   function append(d,n) {
+    let r=n.rows[d.rows.size()];
+    return n.rows==d.rows.concat([r]) && r.uid==uid()
+     && r.time is int && r.amount is int && r.amount>=0 && r.amount<=9999999900
+     && r.qty is int && r.qty>=0 && r.qty<=999999 && r.note is string && r.note.size()<=120
+     && r.product is string && r.product.size()<=120
+     && ((provider(id,d) && r.by==d.provider && r.kind in
+       ['Sale','Collection','Expense','Produce','Capital','Return','Void','Write-off','Withdrawal','Count','Approve','Reject'])
+       || partnerEvent(r,d));
+   }
+   function settlement(d,n) {
+    return n.cycle==d.cycle+1 && n.lastArchive is string && int(n.lastArchive)==d.cycle
+     && getAfter(/databases/$(database)/documents/businesses/$(id)/history/$(n.lastArchive)).data.rows==d.rows
+     && n.balances.size()==2 && (n.rows==[] || (n.rows.size()==1 && n.rows[0].kind=='Capital' && n.rows[0].carry==true));
+   }
+   function updateAllowed(d,n) {
+    let changes=n.diff(d).affectedKeys();
+    return (changes.hasOnly(['rows']) && n.rows.size()==d.rows.size()+1 && append(d,n))
+     || (provider(id,d) && (changes.hasOnly(['invite','expiry'])
+       || (changes.hasOnly(['custody','target','goal']) && text(n.custody) && n.target is int && n.target>=0 && n.goal is int && n.goal>=0)
+       || (changes.hasOnly(['members']) && n.members is list && n.members.size()==2
+           && n.members[0] is string && n.members[1] is string && !(uid() in n.members)
+           && (n.members[0]=='' || n.members[0]!=n.members[1]))
+       || (changes.hasOnly(['cycle','rows','balances','lastArchive']) && settlement(d,n))));
+   }
+   allow get: if signed() && (id==uid() || provider(id,resource.data) || member(resource.data));
+   allow list: if signed() && (uid() in resource.data.members || resource.data.owner==uid());
+   allow create: if signed() && validBusiness(request.resource.data);
+   allow update: if signed() && updateAllowed(resource.data,request.resource.data);
    match /history/{cycle} {
-    allow read: if owner() || partner(get(/databases/$(database)/documents/businesses/$(id)).data);
-    allow create: if owner();
+    allow read: if signed() && (owns(id) || member(business(id)));
+    allow create: if signed() && owns(id) && int(cycle)==business(id).cycle
+     && request.resource.data.diff(business(id)).affectedKeys().hasOnly(['closed','carried'])
+     && getAfter(/databases/$(database)/documents/businesses/$(id)).data.cycle==business(id).cycle+1;
+   }
+   match /requests/{who} {
+    function validJoin(r) {
+     return who==uid() && r.keys().hasOnly(['code','name']) && text(r.name)
+      && r.code==business(id).invite && invitation(r.code).space==id && invitation(r.code).expires>request.time;
+    }
+    allow create,update: if signed() && validJoin(request.resource.data);
+    allow read,delete: if signed() && owns(id);
    }
   }
  }
