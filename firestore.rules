@@ -124,7 +124,7 @@ service cloud.firestore {
     }
     allow read: if signed() && (resource.data.uid==uid() || admin(k));
     allow create: if signed() && request.resource.data.uid==uid() && request.resource.data.status=='Pending'
-     && request.resource.data.keys().hasOnly(['kind','name','uid','time','note','qty','product','amount','cycle','person','target','code'])
+     && request.resource.data.keys().hasOnly(['kind','name','uid','status','time','note','qty','product','amount','cycle','person','target','code'])
      && text(request.resource.data.name) && (join(request.resource.data)||partner(request.resource.data));
     allow update: if admin(k) && respond(resource.data,request.resource.data);
    }
