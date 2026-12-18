@@ -1,4 +1,4 @@
-# Seedly v1.4
+# Seedly v1.5
 
 Committing this release does not publish Firebase rules. Use an isolated test project for acceptance. Do not publish these rules against a running v1.3 app. They deliberately freeze v1.3 writes and restrict old ledgers to the original provider for import.
 
@@ -48,3 +48,13 @@ Local arithmetic and simulated account transitions have been tested. Firestore r
 Changed app.js, index.html, sw.js, firestore.rules, README.md. Added sharing.mjs, model.mjs, v14.test.mjs. Retained v1.3 UI utilities, ledger logic for raw events and historical calculations, styles, manifest, icons and regression tests.
 
 Release — Seedly v1.4 dynamic membership, unanimous approvals and contribution-weighted profit sharing
+
+## v1.5 · Offline access
+
+Keep the published v1.4 rules. Open the installed app online, refresh, sign in and open a business. Choose Menu → Offline access on a trusted device. Only the last business is saved. Test a cold start in airplane mode before relying on this feature.
+
+The local copy is unencrypted browser storage shared by the origin. Avoid shared devices. Removing the copy or signing out clears it. Revocation cannot remotely erase offline files. Clearing browser data may destroy pending records. Use one tab and one device per offline session.
+
+Record sales, expenses and new stock offline. Reopen Seedly online to sync sequentially. Each upload verifies the version and existing rows. If another transaction intervenes, compare Activity with the pending download, discard reviewed local entries and re-enter only missing ones. Other devices cannot see unsynced entries. Confirm all devices have synced before closing. Approvals, membership, collections and settlement require connectivity.
+
+Duplicate receipt checks cover active entries in the current cycle and payment channel in the app. Low stock means one to five units remaining. Provider reports include cycle comparisons, approval history, CSV and a private JSON export for manual recovery. No automatic database restore. Test with node v15.test.mjs in addition to previous suites. Live device and Firestore acceptance remain pending.

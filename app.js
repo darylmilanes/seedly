@@ -1,10 +1,11 @@
+import {checkReceipt,progress,replay} from './offline.mjs'
 import {voters,providers,partners,validatePlan,distribute,savingsFor,review} from './sharing.mjs'
 import {active,member,fresh,pack,unpack,personal,entryChange,settle,changeMember,link} from './model.mjs'
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'
 import {updateProfile,getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'
-import {updateDoc,deleteDoc,getFirestore,getDoc,setDoc,query,where,Timestamp,doc,onSnapshot,runTransaction,collection,getDocs} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
-import {totals,check,resolve,invoice,priceBook,nextProduct,soldOut} from './ledger.mjs?v=1.4'
-import {icon,refresh,guardDialogs,celebrate} from './ui.js?v=1.4'
+import {updateDoc,deleteDoc,getFirestore,getDocFromServer,getDoc,setDoc,query,where,Timestamp,doc,onSnapshot,runTransaction,collection,getDocs} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
+import {totals,check,resolve,invoice,priceBook,nextProduct,soldOut} from './ledger.mjs?v=1.5'
+import {icon,refresh,guardDialogs,celebrate} from './ui.js?v=1.5'
 const app=initializeApp({apiKey:'AIzaSyDN_WaiSKJNi9_aJ_vhXBVJqtrwW_G4uT8',authDomain:'seedly-124c4.firebaseapp.com',projectId:'seedly-124c4',storageBucket:'seedly-124c4.firebasestorage.app',messagingSenderId:'969181521873',appId:'1:969181521873:web:f6b694d0b2804a306ba2f0'})
 const auth=getAuth(app), db=getFirestore(app)
 const $=id=>document.getElementById(id),view=$('view'),box=$('box')
@@ -22,9 +23,76 @@ const drawer=$('drawer'),dock=$('dock'),quick=$('quick')
 let page='Cycle',dirty=false,requiredProfile=false
 $('menu').innerHTML=icon('Menu')
 document.querySelector('[data-do=Refresh]').innerHTML=icon('Refresh')
-const network=()=>$('network').textContent=navigator.onLine?'':'Offline · Reconnect to read or save transactions.'
+let device=null,syncing=false,conflict='',confirmed=null
+const deviceKey=()=> 'seedly15.device.'+user.uid
+const pending=()=>device?.pending.length||0
+function network(){
+ const label=navigator.onLine?'':'Offline'
+ $('network').textContent=[label,pending()?pending()+' pending':'',conflict].filter(Boolean).join(' · ')
+}
+function persist(next){
+ const key=deviceKey()
+ if(localStorage.getItem(key)!==(device?JSON.stringify(device):null))throw Error('Device data changed in another tab. Reload Seedly.')
+ if(next)localStorage.setItem(key,JSON.stringify(next))
+ else localStorage.removeItem(key)
+ device=next
+ network()
+}
+function cacheLedger(){
+ if(!device||pending()||!confirmed)return
+ try{persist({key:ref.id,base:confirmed,pending:[]})}
+ catch{conflict='Offline copy outdated. Check device storage or reload.';network()}
+}
+function preview(){
+ data={...device.base,rows:[...device.base.rows,...device.pending]}
+ render()
+}
+function download(name,value){
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}))
+ a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+function devicePanel(){
+ if(!device)return modal('Offline access','<p>Keep the last opened business and pending entries on this device. Anyone with access to this browser may read this copy, even after access changes. Use a private device only.</p><p>Keep Seedly open when you reconnect. Avoid clearing site data before syncing.</p>'+tick('trusted','I trust this device'),async f=>{
+  if(!f.trusted||!confirmed||!navigator.onLine)throw Error('Confirm a trusted device while connected.')
+  if(!navigator.serviceWorker?.controller||!await caches.has('seedly-shell-v1.5'))throw Error('Refresh online to finish installing Seedly.')
+  if(!confirmed||pending())throw Error('Wait for the business to load.')
+  persist({key:ref.id,base:confirmed,pending:[]})
+  box.close();toast('Offline access enabled')
+ },'Enable')
+ const batch=device
+ const list=batch.pending.map(r=>describe(r,batch.base)).join('')
+ modal('Offline access',row('Business',batch.base.title)+row('Pending',pending())+(pending()?
+  '<p class="warning">'+esc(conflict||'Reconnect with Seedly open to sync. Other devices cannot see pending entries.')+'</p>'+list+btn('Sync','Retry sync')+btn('Copy','Download pending entries')+btn('Forget','Review discard'):
+  '<p>Your last opened business is saved on this device. Sales, expenses and new stock can be recorded offline.</p>'+btn('Disable','Remove offline copy')))
+}
+async function sync(){
+ if(syncing||!navigator.onLine||!pending()||!confirmed||device.key!==ref.id)return
+ const batch=device,w=ref
+ syncing=true
+ try{
+  await replay(batch,fn=>runTransaction(db,async tx=>{
+   const live=(await tx.get(w)).data()
+   if(device!==batch||ref!==w)throw Error('Business changed.')
+   fn(live,r=>tx.update(w,{rows:[...live.rows,r]}))
+  }))
+  if(device!==batch||ref!==w)return
+  const live=await getDocFromServer(w)
+  if(device!==batch||ref!==w)return
+  if(progress(batch,live.data())!==batch.pending.length)throw Error('Check Activity before discarding local copies.')
+  conflict=''
+  persist({...batch,base:{...batch.base,rows:[...batch.base.rows,...batch.pending]},pending:[]})
+  const last=batch.pending.at(-1)
+  data=confirmed=device.base
+  render();toast('Offline entries synced')
+  if(!box.open&&last.kind==='Sale'&&soldOut(totals(data.rows,0).stock)){entry('Close',data,true);celebrate(box)}
+ }catch(e){
+  if(device===batch){conflict=e.code?'Sync paused. Check access and retry.':e.message;network()}
+ }finally{syncing=false}
+}
 window.addEventListener('offline',network)
-window.addEventListener('online',network)
+window.addEventListener('online',()=>{network();sync()})
+window.addEventListener('storage',e=>{if(user&&e.key===deviceKey()&&!pending())location.reload()})
 network()
 guardDialogs()
 function warn(msg){
@@ -59,6 +127,7 @@ function modal(title,html,fn,submit='Save'){
  box.querySelector('form').onsubmit=e=>{
   e.preventDefault()
   if(!fn||busy||!validate(e.target))return
+ if((!navigator.onLine||pending())&&user&&!['Record sale','Expense','Add stock','Discard local entries?'].includes($('modalTitle').textContent))return warn('Reconnect and sync first.')
   const fields=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,k==='password'?v:v.trim()]))
   attempt(()=>fn(fields))
  }
@@ -94,9 +163,15 @@ function reset(){
 }
 function watch(key){
  reset();page='Cycle';const w=ref=workspace(key)
+ confirmed=null
  view.textContent='Opening ledger…'
- const error=()=>{if(w!==ref||!user)return;reset();view.innerHTML='<section><p class="warning">Business unavailable. Check your access and v1.4 rules.</p>'+btn('Own','Businesses')+btn('Create','Add business')+btn('Join')+'</section>'}
- stop=onSnapshot(w,async snap=>{
+ if(device?.key===key&&(!navigator.onLine||pending()))preview()
+ const error=()=>{if(w!==ref||!user)return;reset();confirmed=null;if(device&&!pending())persist(null);view.innerHTML='<section><p class="warning">Business unavailable. Check your access and v1.4 rules.</p>'+(pending()?btn('Device','Offline entries'):btn('Own','Businesses'))+btn('Create','Add business')+btn('Join')+'</section>'}
+ stop=onSnapshot(w,{includeMetadataChanges:true},async snap=>{
+  if(snap.metadata.hasPendingWrites||snap.metadata.fromCache){
+   if(!data&&device?.key===key)preview()
+   return
+  }
   const n=++seq,s=snap.data(),uid=user?.uid
   if(!s||!uid)return error()
   try{
@@ -105,7 +180,13 @@ function watch(key){
    const v=(await getDoc(admin?ballot(w,s.version):cardRef(w,s.version,uid))).data()
    if(n!==seq||ref!==w||user?.uid!==uid)return
    if(!v)return error()
-   data=unpack(s,admin?v.secret:null,admin?null:v)
+   confirmed=unpack(s,admin?v.secret:null,admin?null:v)
+   data=confirmed
+   if(pending()){
+    if(progress(device,s)>=0)preview()
+    else{conflict='Ledger changed. Review pending entries.';network()}
+    if(!conflict)sync()
+   }else cacheLedger()
    localStorage.setItem('seedly14-'+uid,key)
    if(!stopRequests){
     const q=collection(w,'inbox')
@@ -120,11 +201,11 @@ function watch(key){
     stopRequests=()=>{a();b?.()}
    }
    render()
-  }catch{error()}
+  }catch(e){if(w===ref&&n===seq){if(device?.key===key&&e.code==="unavailable")preview();else error()}}
  },error)
 }
 function openWorkspace(){
- const key=localStorage.getItem('seedly14-'+user.uid)
+ const key=device?.key||localStorage.getItem('seedly14-'+user.uid)
  if(key)return watch(key)
  view.innerHTML='<section><h1>Businesses</h1>'+btn('Own','My businesses',false)+btn('Create','Add business')+btn('Join','Join with code')+'</section>'
 }
@@ -243,6 +324,8 @@ function profile(){
  },'Save name')
 }
 onAuthStateChanged(auth,u=>{
+ device=u?JSON.parse(localStorage.getItem('seedly15.device.'+u.uid)||'null'):null
+ confirmed=null;conflict='';network()
  window.ready=true;stop?.();stopRequests?.();stopRequests=null;joinCount=0;user=u;data=null;box.close();drawer.close();dock.hidden=true;toggleQuick(false)
  $('problem').textContent=''
  requiredProfile=!!u&&(!/^\S+\s+.+/.test((u.displayName||'').trim())||u.displayName.includes('@'))
@@ -426,6 +509,8 @@ async function post(d,fields){
  if(data.version!==d.version||data.rows.length!==d.rows.length)throw Error('Ledger changed. Reopen the form.')
  const w=ref,actor={uid:user.uid,by:who().name}
  const r={qty:0,amount:0,product:'',note:'',...fields,...actor,time:Date.now()}
+ if(syncing||(conflict&&pending())||((pending()||!navigator.onLine)&&!['Sale','Expense','Produce'].includes(r.kind)))throw Error('Reconnect and sync offline entries first.')
+ checkReceipt(d.rows,r)
  if(r.kind==='Close'){
   if(joinCount||votes.some(currentVote))throw Error('Review pending requests first.')
   return submitChange('Settle cycle '+d.cycle+(r.carry?' · carry capital':' · final returns and losses'),settle(d,r.carry,r.time,actor),'',true)
@@ -445,6 +530,13 @@ async function post(d,fields){
  const next=owner()?entryChange(d,r):{...d,rows:[...d.rows,r]}
  const t=totals(next.rows,0)
  if([...t.stock.values()].some(n=>n<0))throw Error('Insufficient stock.')
+ if(!navigator.onLine||pending()){
+  if(!device||device.key!==w.id)throw Error('Enable offline access online before recording on this device.')
+  if(d.version!==device.base.version||d.rows.length!==device.base.rows.length+pending())throw Error('Offline copy outdated. Reconnect before saving.')
+  if(navigator.onLine||!['Sale','Expense','Produce'].includes(r.kind)||r.kind==='Produce'&&!r.qty)throw Error('Reconnect and finish syncing first.')
+  persist({...device,pending:[...device.pending,r]})
+  box.close();preview();toast('Saved on device · pending sync');return
+ }
  await runTransaction(db,async tx=>{
   const live=(await tx.get(w)).data()
   if(live.version!==d.version||live.rows.length!==d.rows.length)throw Error('Ledger changed. Review the entry.')
@@ -455,6 +547,8 @@ async function post(d,fields){
 }
 function render(){
  const d=data,t=totals(d.rows,d.goal),left=[...t.stock.values()].reduce((a,b)=>a+b,0)
+ const low=[...t.stock].filter(([,q])=>q>0&&q<=5)
+ const alerts=(pending()?'<section>'+btn('Device',pending()+' pending · Review')+'</section>':'')+(low.length&&page!=='Activity'?'<section class="warning">Low stock · '+low.map(([p,q])=>esc(p)+' ('+q+')').join(', ')+'</section>':'')
  const tabs=[['Cycle','Own'],['Stock','Stock'],['Activity','Activity']]
  dock.hidden=false
  dock.innerHTML='<div class="bar">'+tabs.map(([label,key])=>'<button data-do="'+label+'" '+(page===label?'aria-current="page"':'')+'>'+icon(key)+label+'</button>').join('')+'<button id="plus" data-do="Add" aria-controls="quick" aria-expanded="'+!quick.hidden+'" aria-label="Transaction menu">'+icon('Add')+'</button></div>'
@@ -470,7 +564,7 @@ function render(){
  ${t.credit?'<section><h2>Receivables</h2>'+[...t.debts.values()].filter(x=>x.left).map(x=>btn('collect-'+x.index,'Collect · '+esc(x.customer)+' · '+peso(x.left))).join('')+'</section>':''}
  <section><h2>Projected payout</h2>${split(d,t)}
  ${owner()&&t.stock.size&&!left?btn('Close','Review settlement',false):''}</section><section ${owner()?'':'hidden'}><details><summary>Collections by channel</summary>${[...t.channels].map(([k,v])=>row(k,peso(v))).join('')||'<p>No collections yet.</p>'}</details></section>`
- view.innerHTML='<h1>'+esc(d.title)+'</h1>'+(page==='Cycle'?cycle:page==='Stock'?stock:'<section><h2>Activity · '+d.rows.length+'</h2>'+log(d)+'</section>')
+ view.innerHTML='<h1>'+esc(d.title)+'</h1>'+alerts+(page==='Cycle'?cycle:page==='Stock'?stock:'<section><h2>Activity · '+d.rows.length+'</h2>'+log(d)+'</section>')
 }
 function toggleQuick(open){
  quick.hidden=!open
@@ -636,6 +730,10 @@ async function reports(){
  const current=ref,list=await archived(current)
  if(current!==ref||!data)return
  const cycles=[data,...list]
+ const decisions=(await getDocs(query(collection(current,'votes'),where('status','==','Approved')))).docs.map(x=>x.data()).sort((a,b)=>b.time-a.time)
+ if(current!==ref||!data||!owner())return
+ const audit=decisions.map(v=>({date:date(v.time),action:v.label,approved:v.yes.map(uid=>v.signers?.[uid]||v.next.names[uid]||uid)}))
+ const compare=cycles.map(c=>{const t=totals(c.rows,0);return row('Cycle '+c.cycle+' · profit',peso(t.profit))}).join('')
  const records=cycles.flatMap(d=>totals(d.rows,d.goal).active.map(r=>({...r,cycle:d.cycle})))
  function report(period){
   const filtered=records.filter(r=>{
@@ -654,8 +752,9 @@ async function reports(){
   return row('Sales',peso(sales))+row('Expenses',peso(cost))+row('Profit',peso(sales-cost))+row('Margin',sales?((sales-cost)/sales*100).toFixed(1)+'%':'—')+row('Break-even gap',peso(Math.max(0,cost-sales)))+row('Capital received',peso(sum('Capital')))+row('Capital returned',peso(sum('Return')))+row('Capital recovery',sum('Capital')?(sum('Return')*100/sum('Capital')).toFixed(1)+'%':'—')+
    '<h2>Units sold</h2>'+[...products].sort((a,b)=>b[1]-a[1]).map(([p,q])=>row(p,q)).join('')+'<h2>Expenses</h2>'+[...categories].map(([p,q])=>row(p,peso(q))).join('')
  }
- modal('Business reports',['Cycle','Today','Month','Year','Lifetime'].map((p,i)=>'<details '+(i?'':'open')+'><summary>'+p+'</summary>'+report(p)+'</details>').join('')+
- data.people.map(m=>row(m.name+' · paid out',peso(m.history.reduce((a,h)=>a+h.paid+h.cut,0)))).join('')+btn('Export','Export ledger CSV')+btn('Count','Reconcile funds'))
+ modal('Business reports','<details><summary>Compare cycles</summary>'+compare+'</details><details><summary>Approval history</summary>'+audit.map(v=>row(v.date+' · '+v.action,v.approved.join(', '))).join('')+'</details>'+['Cycle','Today','Month','Year','Lifetime'].map((p,i)=>'<details '+(i?'':'open')+'><summary>'+p+'</summary>'+report(p)+'</details>').join('')+
+ data.people.map(m=>row(m.name+' · paid out',peso(m.history.reduce((a,h)=>a+h.paid+h.cut,0)))).join('')+btn('Export','Export ledger CSV')+btn('Count','Reconcile funds')+btn('Backup','Download private backup')+'<small>Includes member and financial details. Store securely for manual recovery.</small>')
+ box.querySelector('[data-do=Backup]').onclick=()=>download('Seedly-backup.json',{business:current.id,cycles,audit})
  box.querySelector('[data-do=Export]').onclick=()=>{
   const csv=[['Cycle','Date','Entry','Recorded by','Amount PHP','Product / detail','Channel','Reference','Note','Event number','Related entry','Action','Discount PHP','Customer','Category'],...cycles.flatMap(d=>d.rows.map(r=>[d.cycle,new Date(r.time).toISOString(),r.kind,r.by,r.amount/100,(r.items||[r]).map(i=>i.product?i.product+' x '+i.qty:'').join(' / '),r.channel,r.reference,r.note,d.rows.indexOf(r)+1,r.target==null?'':r.target+1,r.action,(r.discount||0)/100,r.customer,r.category]))]
   const quote=v=>'"'+String(v??'').replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"'
@@ -668,8 +767,8 @@ $('menu').onclick=e=>{
  e.stopPropagation()
  if(busy)return
  toggleQuick(false)
- const item=(key,title)=>btn(key,icon(({Reports:'Activity',Create:'Add',Approvals:'Stock'})[key]||key)+title)
- drawer.innerHTML='<img src="icon-512.png" alt="Seedly">'+(user?item('Own','Businesses')+item('Create','Add business')+item('Account','My profile')+(data?(owner()?item('Reports','Reports & export')+item('Approvals','Approvals'):item('Approvals','My requests'))+item('History','Cycles & savings')+(owner()?item('Team','Manage members'):''):'')+item('Join','Join a business'):'')+item('Install','Install app')+item('Refresh','Refresh')+(user?item('Exit','Sign out'):'')
+ const item=(key,title)=>btn(key,icon(({Device:'Install',Reports:'Activity',Create:'Add',Approvals:'Stock'})[key]||key)+title)
+ drawer.innerHTML='<img src="icon-512.png" alt="Seedly">'+(user?item('Own','Businesses')+item('Create','Add business')+item('Account','My profile')+(data?(owner()?item('Reports','Reports & export')+item('Approvals','Approvals'):item('Approvals','My requests'))+item('History','Cycles & savings')+item('Device','Offline access')+(owner()?item('Team','Manage members'):''):'')+item('Join','Join a business'):'')+item('Install','Install app')+item('Refresh','Refresh')+(user?item('Exit','Sign out'):'')
  drawer.showModal()
  drawer.focus({preventScroll:true})
 }
@@ -687,6 +786,20 @@ document.addEventListener('click',e=>{
  if(a==='Discard'){dirty=false;box.close();return}
  attempt(async()=>{
  const [action,x,y]=a.split('-')
+ if(a==='Device')return devicePanel()
+ if(a==='Copy'&&pending())return download('Seedly-pending.json',{business:device.base.title,cycle:device.base.cycle,entries:device.pending})
+ if(a==='Sync'){box.close();if(!navigator.onLine||!confirmed)throw Error('Reconnect to the business first.');conflict='';network();return sync()}
+ if(a==='Disable'&&!pending()){persist(null);conflict='';network();box.close();return}
+ if(a==='Forget'&&pending()){
+  if(syncing||!navigator.onLine)throw Error('Wait for sync to finish while online.')
+  const batch=device
+  return modal('Discard local entries?','<p class="warning">Any unsynced entries will be lost. Download a copy first and compare against Activity.</p>'+tick('ok','I have reviewed these entries'),f=>{
+   if(!f.ok||batch!==device||syncing)throw Error('Review the pending entries first.')
+   persist(null);location.reload()
+  },'Discard')
+ }
+ if((!navigator.onLine||pending())&&user&&!['Cycle','Stock','Activity','Sale','Expense','Produce','Add','Line','Remove','Install','Refresh','Exit'].includes(a))throw Error('Reconnect and sync pending entries first.')
+
  if(['Capital','Return','Close','Settings','Count','Reports','Team','NewMember','Invite','Revoke','approve','reject','assign','deny','unlink'].includes(action)&&(!data||!owner()))throw Error('Provider access only.')
  if(action==='space')return watch(spaces[Number(x)].id)
  if(action==='import')return importOld(Number(x))
@@ -701,7 +814,7 @@ document.addEventListener('click',e=>{
  if(action==='void')return requestVoid(Number(x))
  if(action==='collect')return collect(Number(x))
  switch(a){
- case 'Line':case 'Remove':case 'Export':return
+ case 'Backup':case 'Line':case 'Remove':case 'Export':return
  case 'Recovery':return modal('Account recovery','<p>Recover the original Google account or use Forgot password for email sign-in. This keeps the same member ID and voting history.</p><p class="warning">For permanent access loss, stop changes and contact the Firebase project administrator. An existing provider cannot bypass the other votes.</p>')
  case 'NewMember':return editMember()
  case 'Price':if(owner())return configurePrice();return
@@ -726,7 +839,7 @@ document.addEventListener('click',e=>{
  const input=view.querySelector('input')
  if(!input.validity.valid){$('problem').textContent='Enter a valid email address.';return}
  if(input.validity.valid){await sendPasswordResetEmail(auth,input.value.trim());toast('Check your email for reset instructions.')}return}
- case 'Exit':return signOut(auth)
+ case 'Exit':if(pending())throw Error('Sync pending entries before signing out.');if(device)persist(null);return signOut(auth)
  case 'Refresh':try{await refresh()}catch{throw Error('Could not refresh. Check your connection and retry.')}return
  case 'Create':return setup()
  case 'Team':return team()
