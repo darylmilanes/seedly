@@ -1,36 +1,31 @@
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
-  function signed() { return request.auth != null; }
-  function uid() { return request.auth.uid; }
-  function business(id) {
-   return get(/databases/$(database)/documents/businesses/$(id)).data;
-  }
-  function provider(id,d) { return signed() && d.get('owner',id) == uid(); }
-  function member(d) { return signed() && uid() in d.members; }
-  function owns(id) { return provider(id,business(id)); }
-  function invitation(code) {
-   return get(/databases/$(database)/documents/seedlyCodes/$(code)).data;
-  }
-  match /seedlyCodes/{code} {
-   allow get: if signed();
-   allow create: if signed() && code.matches('[A-Z2-9]{8}')
-    && request.resource.data.keys().hasOnly(['space','expires'])
-    && owns(request.resource.data.space)
-    && request.resource.data.expires is timestamp
-    && request.resource.data.expires > request.time
-    && request.resource.data.expires < request.time + duration.value(8,'d');
-   allow delete: if signed() && owns(resource.data.space);
-  }
-  match /businesses/{id} {
-   function text(x) { return x is string && x.size()>0 && x.size()<=120; }
-   function validBusiness(d) {
-    return id.size()==20 && d.owner==uid() && d.rows==[] && d.cycle==1
-     && d.keys().hasOnly(['title','owner','provider','members','names','goal','rows','cycle'])
-     && text(d.title) && text(d.provider) && d.members==['','']
-     && d.names is list && d.names.size()==2 && text(d.names[0]) && text(d.names[1])
-     && d.goal is int && d.goal>=0 && d.goal<=9999999900;
+  function signed(){return request.auth!=null;}
+  function uid(){return request.auth.uid;}
+  function space(k){return get(/databases/$(database)/documents/seedly14/$(k)).data;}
+  function afterSpace(k){return getAfter(/databases/$(database)/documents/seedly14/$(k)).data;}
+  function admin(k){return signed() && uid() in space(k).providers;}
+  function initial(k){return !exists(/databases/$(database)/documents/seedly14/$(k));}
+  function invite(c){return get(/databases/$(database)/documents/seedly14Codes/$(c)).data;}
+  function voteAfter(k,v){return getAfter(/databases/$(database)/documents/seedly14/$(k)/votes/$(v)).data;}
+  // Provider-only legacy reads for one-time import. No legacy writes.
+  match /businesses/{id}{
+   allow get: if signed() && (id==uid() || resource.data.owner==uid());
+   allow list: if signed() && resource.data.owner==uid();
+   match /history/{h}{
+    allow read: if signed() && (id==uid() || get(/databases/$(database)/documents/businesses/$(id)).data.owner==uid());
    }
+  }
+  match /seedly14Codes/{c}{
+   allow get: if signed();
+   allow list,delete: if admin(resource.data.space);
+   allow create: if signed() && c.matches('[A-Z2-9]{6}') && admin(request.resource.data.space)
+    && request.resource.data.keys().hasOnly(['space','person','expires'])
+    && request.resource.data.expires>request.time && request.resource.data.expires<request.time+duration.value(8,'d');
+  }
+  match /seedly14/{k}{
+   function text(x) { return x is string && x.size()>0 && x.size()<=120; }
    function item(lines,i) {
     return lines.size()<=i || (lines[i] is map && lines[i].keys().hasOnly(['product','price','qty'])
      && text(lines[i].product) && lines[i].price is int && lines[i].price>0
@@ -49,67 +44,89 @@ service cloud.firestore {
      && item(r.items,4) && item(r.items,5) && item(r.items,6) && item(r.items,7)
      && item(r.items,8) && item(r.items,9) && item(r.items,10) && item(r.items,11);
    }
-   function validRequest(r,d) {
-    return text(r.note) && ( (r.action=='Void' && r.target is int && r.target>=0 && r.target<d.rows.size() && d.rows[r.target].uid==uid())
-     || (r.action=='Write-off' && r.qty>0 && text(r.product))
-     || (r.action=='Withdrawal' && r.amount>0 && r.slot in [0,1] && d.members[r.slot]==uid()));
-   }
-   function partnerEvent(r,d) {
-    return member(d) && r.by==d.names[uid()==d.members[0]?0:1]
-     && r.keys().hasOnly(['kind','uid','by','time','note','amount','product','qty','items','channel',
-       'reference','customer','subtotal','discount','type','value','action','target','slot','category','estimate'])
-     && (r.kind=='Request' || !('action' in r))
+   function routine(d,n){
+    let r=n.rows[d.rows.size()];
+    return n.rows==d.rows.concat([r]) && r.uid==uid() && r.by==d.names[uid()]
+     && r.keys().hasOnly(['kind','uid','by','time','note','amount','product','qty','items','channel','reference','customer','subtotal','discount','type','value','target','category','estimate'])
+     && r.amount is int && r.amount>=0 && r.amount<=9999999900 && r.qty is int && r.qty>=0
+     && r.qty<=999999 && r.time is int && r.product is string && r.note is string
      && (r.kind=='Sale' || !('items' in r))
-     && ((r.kind=='Expense' && text(r.note) && r.amount>0 && text(r.category))
-      || (r.kind=='Produce' && r.get('estimate',0) is int && r.qty>0 && text(r.product))
-      || (r.kind=='Collection' && tender(r) && r.amount>0 && r.target is int
-          && r.target>=0 && r.target<d.rows.size() && d.rows[r.target].kind=='Sale'
-          && d.rows[r.target].channel=='Credit')
-      || (r.kind=='Request' && validRequest(r,d))
+     && ((r.kind=='Expense' && r.amount>0 && text(r.category) && text(r.note))
+      || (r.kind=='Produce' && text(r.product) && r.estimate is int && r.estimate>0 && (r.qty>0 || admin(k)))
+      || (r.kind=='Collection' && r.amount>0 && tender(r) && r.target is int && r.target>=0
+        && r.target<d.rows.size() && d.rows[r.target].kind=='Sale' && d.rows[r.target].channel=='Credit')
       || (r.kind=='Sale' && sale(r)));
    }
-   function append(d,n) {
-    let r=n.rows[d.rows.size()];
-    return n.rows==d.rows.concat([r]) && r.uid==uid()
-     && r.time is int && r.amount is int && r.amount>=0 && r.amount<=9999999900
-     && r.qty is int && r.qty>=0 && r.qty<=999999 && r.note is string && r.note.size()<=120
-     && r.product is string && r.product.size()<=120
-     && ((provider(id,d) && r.by==d.provider && r.kind in
-       ['Sale','Collection','Expense','Produce','Capital','Return','Void','Write-off','Withdrawal','Count','Approve','Reject'])
-       || partnerEvent(r,d));
+   function unanimous(b){
+    return b.status=='Approved' && b.yes.size()==b.required.size() && b.yes.hasAll(b.required);
    }
-   function settlement(d,n) {
-    return n.cycle==d.cycle+1 && n.lastArchive is string && int(n.lastArchive)==d.cycle
-     && getAfter(/databases/$(database)/documents/businesses/$(id)/history/$(n.lastArchive)).data.rows==d.rows
-     && n.balances.size()==2 && (n.rows==[] || (n.rows.size()==1 && n.rows[0].kind=='Capital' && n.rows[0].carry==true));
+   function authorized(d,n){
+    let b=voteAfter(k,n.version);
+    return b.base==d.version && b.count==d.rows.size() && b.next==n && b.required==d.providers && unanimous(b);
    }
-   function updateAllowed(d,n) {
-    let changes=n.diff(d).affectedKeys();
-    return (changes.hasOnly(['rows']) && n.rows.size()==d.rows.size()+1 && append(d,n))
-     || (provider(id,d) && (changes.hasOnly(['invite','expiry'])
-       || (changes.hasOnly(['custody','target','goal']) && text(n.custody) && n.target is int && n.target>=0 && n.goal is int && n.goal>=0)
-       || (changes.hasOnly(['members']) && n.members is list && n.members.size()==2
-           && n.members[0] is string && n.members[1] is string && !(uid() in n.members)
-           && (n.members[0]=='' || n.members[0]!=n.members[1]))
-       || (changes.hasOnly(['cycle','rows','balances','lastArchive']) && settlement(d,n))));
+   function init(n){
+    let b=voteAfter(k,n.version);
+    return n.providers[0]==uid() && uid() in n.users && b.next==n && b.author==uid() && b.base=='' && unanimous(b);
    }
-   allow get: if signed() && (id==uid() || provider(id,resource.data) || member(resource.data));
-   allow list: if signed() && (uid() in resource.data.members || resource.data.owner==uid());
-   allow create: if signed() && validBusiness(request.resource.data);
-   allow update: if signed() && updateAllowed(resource.data,request.resource.data);
-   match /history/{cycle} {
-    allow read: if signed() && (owns(id) || member(business(id)));
-    allow create: if signed() && owns(id) && int(cycle)==business(id).cycle
-     && request.resource.data.diff(business(id)).affectedKeys().hasOnly(['closed','carried'])
-     && getAfter(/databases/$(database)/documents/businesses/$(id)).data.cycle==business(id).cycle+1;
-   }
-   match /requests/{who} {
-    function validJoin(r) {
-     return who==uid() && r.keys().hasOnly(['code','name']) && text(r.name)
-      && r.code==business(id).invite && invitation(r.code).space==id && invitation(r.code).expires>request.time;
+   allow read: if signed() && uid() in resource.data.users;
+   allow create: if signed() && init(request.resource.data);
+   allow update: if signed() && uid() in resource.data.users && (
+    (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rows'])
+      && request.resource.data.rows.size()==resource.data.rows.size()+1 && routine(resource.data,request.resource.data))
+    || (admin(k) && authorized(resource.data,request.resource.data)));
+   match /votes/{v}{
+    function current(b){
+     return b.required==space(k).providers && b.base==space(k).version && b.count==space(k).rows.size();
     }
-    allow create,update: if signed() && validJoin(request.resource.data);
-    allow read,delete: if signed() && owns(id);
+    function newVote(b){
+     return b.author==uid() && b.yes==[uid()] && b.next.version==v
+      && ((initial(k) && b.base=='' && b.required==[uid()] && afterSpace(k)==b.next)
+      || (admin(k) && current(b)))
+      && ((b.required.size()==1 && unanimous(b) && afterSpace(k)==b.next)
+      || (b.required.size()>1 && b.status=='Pending'));
+    }
+    function cast(b,n){
+     return b.status=='Pending' && current(b) && !(uid() in b.yes)
+      && ((n.diff(b).affectedKeys().hasOnly(['status','rejectedBy']) && n.status=='Rejected' && n.rejectedBy==uid())
+       || (n.diff(b).affectedKeys().hasOnly(['status','yes']) && n.yes==b.yes.concat([uid()])
+        && ((n.status=='Pending' && n.yes.size()<b.required.size())
+         || (unanimous(n) && afterSpace(k)==b.next))));
+    }
+    allow read: if admin(k);
+    allow create: if signed() && newVote(request.resource.data);
+    allow update: if admin(k) && cast(resource.data,request.resource.data);
+    match /personal/{account}{
+     allow get: if signed() && account==uid() && space(k).version==v && uid() in space(k).users;
+     allow create: if signed() && voteAfter(k,v).author==uid()
+      && !exists(/databases/$(database)/documents/seedly14/$(k)/votes/$(v))
+      && request.resource.data.uid==account;
+    }
+   }
+   match /legacy/{h}{
+    allow read: if admin(k);
+    allow create: if signed() && initial(k) && afterSpace(k).providers[0]==uid();
+   }
+   match /inbox/{q}{
+    function join(d){
+     return d.kind=='Join' && invite(d.code).space==k && invite(d.code).person==d.person && invite(d.code).expires>request.time;
+    }
+    function partner(d){
+     return uid() in space(k).users && d.cycle==space(k).cycle && text(d.note)
+      && ((d.kind=='Write-off' && d.qty is int && d.qty>0 && text(d.product))
+       || (d.kind=='Withdrawal' && d.amount is int && d.amount>0)
+       || (d.kind=='Void' && d.target is int && d.target>=0 && space(k).rows[d.target].uid==uid()));
+    }
+    function respond(d,n){
+     return n.diff(d).affectedKeys().hasOnly(['keyVote','status','rejectedBy']) && d.status=='Pending'
+      && ((n.status=='Rejected' && n.get('rejectedBy',uid())==uid())
+       || (voteAfter(k,n.keyVote).source==q && voteAfter(k,n.keyVote).status==n.status
+           && (n.status=='Pending' || afterSpace(k).version==n.keyVote)));
+    }
+    allow read: if signed() && (resource.data.uid==uid() || admin(k));
+    allow create: if signed() && request.resource.data.uid==uid() && request.resource.data.status=='Pending'
+     && request.resource.data.keys().hasOnly(['kind','name','uid','time','note','qty','product','amount','cycle','person','target','code'])
+     && text(request.resource.data.name) && (join(request.resource.data)||partner(request.resource.data));
+    allow update: if admin(k) && respond(resource.data,request.resource.data);
    }
   }
  }

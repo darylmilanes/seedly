@@ -1,36 +1,50 @@
-# Seedly v1.3
+# Seedly v1.4
 
-Mobile business ledger for one provider and two operating partners per business. Accounts can participate in multiple independent businesses. Serve the repository root from GitHub Pages over HTTPS. No build step or paid backend is needed for the app code.
+Committing this release does not publish Firebase rules. Use an isolated test project for acceptance. Do not publish these rules against a running v1.3 app. They deliberately freeze v1.3 writes and restrict old ledgers to the original provider for import.
 
-## Setup and upgrade
+## Profit sharing
 
-1. In Firebase project seedly-124c4, open the default Firestore database and publish the complete firestore.rules file. Keep other applications’ rules if the database is shared. GitHub Pages does not publish Firebase rules. Update all devices before recording transactions. Older clients cannot interpret multi-line sales or reversals.
-2. In Firebase Authentication enable Email/Password and Google and authorize darylmilanes.com. Serve main at /seedly/. Open the site online and check the v1.3 label. Use Refresh from the menu. On iPhone use Safari → Share → Add to Home Screen.
-3. The original ledger stays at its existing path. New businesses use generated document IDs and an owner field. No manual data migration. Closed cycles stay locked. Do not revert to a v1.1 writer after entering new data. Back up the database before any rollback. The CSV is a transaction log, not a restorable database backup.
-4. Test with a spare business and separate accounts before using live money. Check access denial for an unrelated account, code expiry and revocation, partner write restrictions, approval history, sales, and settlement. Run node test.mjs for local arithmetic checks.
+Capital recovery is independent of earnings. Provider cuts are based on positive net profit before savings. Returning principal before closing does not remove a provider's contributed amount from the weighting. Capital carried into the cycle counts once. Voided entries do not count.
 
-## Workspaces and roles
+| Order | Treatment |
+| --- | --- |
+| 1 | Subtract operating expenses from sales after discounts. Collect credit before settlement. |
+| 2 | Option A gives providers zero additional earnings. Option B multiplies positive profit by the configured percentage. |
+| 3 | Divide that pool proportionally to each provider's contributed capital during this cycle. |
+| 4 | Fund the eligible partners' savings targets. If funds run short, prorate by target. |
+| 5 | Split the remainder equally or using custom percentages totaling 100%. |
 
-Use Menu → Add business, or Businesses to switch. Each workspace has separate inventory, cycles, savings, and access. Provider → Partner access → Generate code. Share the eight characters privately. Codes expire in seven days or on revocation. The partner signs in and submits the code in Join a business. The provider verifies identity and assigns a free partner slot. After approval the partner opens Businesses. Revoking a code stops new requests. Remove existing access separately.
+Example with two providers and three partners. Sales ₱2,700 less expenses ₱1,500 leave ₱1,200. At 10%, the provider pool is ₱120. Contributions of ₱1,000 and ₱500 earn ₱80 and ₱40. Three ₱100 contributions to savings leave ₱780, or ₱260 each. With option A, each takes home ₱300 after savings. No provider earnings, savings or take-home pay accrue on a loss. Losses are the remaining unrecovered balances after actual repayments. All providers must confirm settlement. Option B requires a contribution to close. The app uses integer centavos, rounds the pool once and allocates remaining centavos by largest remainder, breaking ties in member order.
 
-Providers alone manage membership, approve or reject requests, issue and recover capital, reconcile funds, export reports, manage savings and close cycles. Providers confirm their own adjustments directly. Partners record stock, expenses, sales and collections. They can request a void of their own active entry, a stock write-off or withdrawal of their own savings. The provider reviews requests in Approvals. Only approval changes balances. Activity preserves original entries and review notes. Voids reverse complete transactions. Reverse dependent collections before voiding a credit sale. Opening carryovers and closed cycles cannot be voided.
+## Operating instructions
 
-Dashboard visibility is role-specific. Firestore restricts privileged writes and membership. Ledger documents are shared with both authorized partners, so hidden figures are not confidential from them. For small trusted teams. Entry arithmetic, available inventory, payout calculations and settlement checks run in the client. Timestamps use the device clock. A single active cycle must fit within the Firestore document size limit. Online access required. The worker caches only the app shell.
+- Sign in and select Add business. The creator is founder, provider and approver. Select the partner checkbox for a dual role. The founder keeps provider status.
+- Use Manage members to add named providers, partners or both. Blank savings targets inherit the business amount. A zero override opts that partner out. Providers can record capital against unlinked names. Adding a name alone grants no account access.
+- Generate a six-character code for a specific member. Share privately. Codes expire in seven days and may be revoked. A joiner signs in, selects Join a business and submits the code. Verify their identity before confirming. All current connected providers must agree. Once accepted the member selects Businesses. Their stable record includes earlier settled earnings and savings. Revoke unused codes. An invitation does not grant ledger access.
+- Select Sharing settings to change earnings, savings and percentages. Partner changes after operating activity begins are staged for the next cycle. A new provider-only member can contribute immediately. New staged members can link when their role becomes active. For a change in custom membership, switch to equal sharing, change participants and then set the new percentages.
+- Use + → Add capital or Return capital and choose the contributor. Check each provider's figures under Projected payout. Only eligible partners participate in savings and partner pay. Dual-role members participate in both calculations.
+- A single connected provider confirms directly. Multiple providers must agree on capital postings, membership and roles, join requests, terms, withdrawals, voids, write-offs, reconciliation and closing. The initiating provider counts as one vote. One rejection ends a proposal. Unlinked and archived providers cannot vote. Decisions are recorded against the provider list in effect at submission. Changes to the underlying ledger make uncommitted proposals outdated. Resubmit from the refreshed dashboard. Outstanding member requests may be reviewed again. Ordinary stock, sale, collection and expense entries are direct.
+- Archive instead of deleting. Settle obligations first. If an outgoing partner has a new savings contribution due, cancel the staged removal, settle the cycle, release the balance and archive before the next operating entry. Do not reassign a person's record to a replacement.
+- Review approval history under Approvals. Partners see My requests, personal savings and receipts. Providers see business finances, capital, approvals, reports and CSV. Shared operations, linked display names and anonymized distribution weights are visible to business members. Do not include confidential financial details in shared notes.
 
-## Recording and settlement
+## Recovery
 
-Use + to enter stock and costs. For sales choose the product and enter the whole quantity per line, up to 12 lines, with a fixed peso or percentage discount on the entire ticket. The app rounds the discount once to centavos. Enter digital receipt references or a customer name for credit. Record partial collections from Receivables. Funds on hand include digital balances and exclude uncollected sales. Reports use the transaction device's local calendar and expense recognition at entry. Activity includes voided events. Reports omit their financial effect. Credit collections never count as a second sale.
+Start with the original account's password reset or Google recovery. The Firebase UID must be retained. If permanently unavailable, freeze changes, verify the affected provider's identity and obtain documented agreement from the other providers. A trusted Firebase administrator must restore access to that same UID using the project's official account recovery procedure. Revoke old sessions and verify the restored dashboard before voting. Do not delete the account, edit historical votes or bypass quorum. If the original identity cannot be recovered, keep approvals suspended pending an administrator-led migration. No client override.
 
-When all stock is accounted for, resolve requests and credit, then confirm actual returns or carry outstanding capital into the next cycle. A shortfall requires the provider to return available funds and acknowledge the loss. Savings take priority up to the configured per-person contribution, limited to half of profit. The remaining profit is split equally with an odd centavo going to the first partner. Withdrawals use previously settled savings and do not affect operating cash. No automatic money movement.
+## Test and upgrade
 
-## Release contents
+1. Back up Firestore and Authentication using the project administrator's approved process. The CSV alone is not a backup. Never put service-account credentials in static files.
+2. For testing use separate Firebase web settings in app.js. Enable email/password and Google sign-in, authorize the test hostname and publish firestore.rules in the test project. Serve this directory at an isolated HTTPS origin. No build process required. The packaged Firebase client configuration points to the existing project until replaced.
+3. Run node test.mjs and node v14.test.mjs. Verify test users cannot read other businesses, provider ballots or another partner's personal documents. Test actual browser registration, invitations, approval, rejection, simultaneous sales, changed totals, mobile scroll locking, refresh and installed use before rollout.
+4. For an approved cutover, pause v1.3 entries, resolve outstanding requests, back up, deploy the matching rules and app together and refresh every device. Original providers use Businesses → Import for each old workspace. Check balances and closed cycles. Raw old ledgers remain in businesses. The import copies effective financial events, keeps original account links, assigns legacy capital to the original provider and starts existing businesses on Option A. Existing history is not repriced. Historical personal receipt reconstruction assumes the two original partner slots stayed with the same people. Verify reassigned slots before import. Previously archived requests remain in the old data.
+5. For rollback stop writes, retain both datasets, reconcile any post-cutover entries before restoring the previous code and rules. No changes are automatically synced back to v1.3.
 
-Changed index.html, app.js, ledger.mjs, ui.js, styles.css, sw.js, test.mjs and README.md. The v1.2 Firestore rules, manifest and icons remain unchanged.
+## Limits and validation
 
-Suggested commit message — Seedly v1.3 automatic pricing, touch-friendly sale entry and sold-out settlement review
+This is a small-team development build. The ledger and approval snapshots must fit Firestore document and transaction limits. Each proposed version creates personal statements and a provider review snapshot. Large histories require a future paginated storage migration. Approvals and roles are checked in rules, but this is not an independently audited accounting backend. The client computes prices, stock, payouts and balances. Partner expense entry does not expose private available cash and cannot enforce that private ceiling locally. Providers must reconcile balances and review proposals. Operational activity may invalidate pending votes. All accounts require connectivity.
 
-## v1.3
+Local arithmetic and simulated account transitions have been tested. Firestore rules compilation, live permission tests, legacy import against production data and device tests are pending. Never run the test build against live money without these checks.
 
-If the v1.2 rules are already published, use Refresh. Add stock requires a selling price. Earlier price estimates become selling prices. The latest active price for the exact product name applies to remaining units in the current cycle. Check these prices before selling. The provider can use Stock → Set selling price for old stock, recorded as a zero-unit entry. Historical sales keep their recorded amounts.
+Changed app.js, index.html, sw.js, firestore.rules, README.md. Added sharing.mjs, model.mjs, v14.test.mjs. Retained v1.3 UI utilities, ledger logic for raw events and historical calculations, styles, manifest, icons and regression tests.
 
-Select a product and enter quantity. Add product advances to the next available unselected product. After a saved sale brings all stock to zero, the app shows confetti unless reduced motion is enabled and opens Review settlement. Only the provider can close. Pending approvals or unpaid credit require resolution. Closing remains manual. Touch interactions suppress outlines. Tab navigation retains a keyboard indicator.
+Release — Seedly v1.4 dynamic membership, unanimous approvals and contribution-weighted profit sharing
