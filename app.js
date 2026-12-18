@@ -53,7 +53,7 @@ function validate(form){
 }
 function modal(title,html,fn,submit='Save'){
  dirty=false
- box.innerHTML='<div class="heading"><h2 id="modalTitle">'+esc(title)+'</h2></div><form novalidate><div class="modal-body">'+html+'</div><p id="err" role="alert"></p><footer>'+ (requiredProfile?btn('Exit','Sign out'):btn('Dismiss',fn?'Cancel':'Done'))+(fn?'<button type="submit">'+submit+'</button>':'')+'</footer></form>'
+ box.innerHTML='<div class="heading" autofocus tabindex="-1"><h2 id="modalTitle">'+esc(title)+'</h2></div><form novalidate><div class="modal-body">'+html+'</div><p id="err" role="alert"></p><footer>'+ (requiredProfile?btn('Exit','Sign out'):btn('Dismiss',fn?'Cancel':'Done'))+(fn?'<button type="submit">'+submit+'</button>':'')+'</footer></form>'
  box.querySelector('form').onsubmit=e=>{
   e.preventDefault()
   if(!fn||busy||!validate(e.target))return
@@ -61,6 +61,7 @@ function modal(title,html,fn,submit='Save'){
   attempt(()=>fn(fields))
  }
  if(!box.open)box.showModal()
+ box.focus({preventScroll:true})
  box.scrollTop=0
 }
 async function attempt(fn){
