@@ -1,6 +1,6 @@
-const key='seedly-shell-v1.5'
+const key='seedly-shell-v1.5.1'
 const sdk=['app','auth','firestore'].map(k=>'https://www.gstatic.com/firebasejs/10.14.1/firebase-'+k+'.js')
-const assets=[...sdk,'./offline.mjs','./','./app.js?v=1.5','./styles.css?v=1.5','./ui.js?v=1.5','./ledger.mjs?v=1.5','./ledger.mjs','./sharing.mjs','./model.mjs','./icon-192.png','./icon-512.png','./favicon.ico','./manifest.webmanifest?v=1.5']
+const assets=[...sdk,'./offline.mjs','./','./app.js?v=1.5.1','./styles.css?v=1.5','./ui.js?v=1.5','./ledger.mjs?v=1.5','./ledger.mjs','./sharing.mjs','./model.mjs','./icon-192.png','./icon-512.png','./favicon.ico','./manifest.webmanifest?v=1.5']
 self.addEventListener('install',e=>e.waitUntil(caches.open(key).then(c=>c.addAll(assets.map(a=>new Request(a,{cache:'reload'}))))))
 self.addEventListener('message',e=>{if(e.data==='activate')e.waitUntil(self.skipWaiting())})
 self.addEventListener('activate',e=>e.waitUntil((async()=>{

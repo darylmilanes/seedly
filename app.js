@@ -55,7 +55,7 @@ function download(name,value){
 function devicePanel(){
  if(!device)return modal('Offline access','<p>Keep the last opened business and pending entries on this device. Anyone with access to this browser may read this copy, even after access changes. Use a private device only.</p><p>Keep Seedly open when you reconnect. Avoid clearing site data before syncing.</p>'+tick('trusted','I trust this device'),async f=>{
   if(!f.trusted||!confirmed||!navigator.onLine)throw Error('Confirm a trusted device while connected.')
-  if(!navigator.serviceWorker?.controller||!await caches.has('seedly-shell-v1.5'))throw Error('Refresh online to finish installing Seedly.')
+  if(!navigator.serviceWorker?.controller||!await caches.has('seedly-shell-v1.5.1'))throw Error('Refresh online to finish installing Seedly.')
   if(!confirmed||pending())throw Error('Wait for the business to load.')
   persist({key:ref.id,base:confirmed,pending:[]})
   box.close();toast('Offline access enabled')
@@ -518,7 +518,7 @@ async function post(d,fields){
  if(!['Sale','Expense','Produce','Collection'].includes(r.kind)){
   if(!owner()){
    if(r.kind==='Withdrawal'&&r.amount>d.card.balance)throw Error('Insufficient savings.')
-   return sendRequest(w,{...r,cycle:d.cycle})
+   return sendRequest(w,{...fields,cycle:d.cycle})
   }
   const subject=r.person?d.people.find(m=>m.id===r.person).name:''
   return submitChange([r.kind,subject,r.amount?peso(r.amount):'',r.target!=null?'#'+(r.target+1):'',r.product,r.qty||'',r.note].filter(Boolean).join(' · '),entryChange(d,r))
