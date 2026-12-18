@@ -1,14 +1,14 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'
 import {updateProfile,getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendPasswordResetEmail} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'
 import {getFirestore,getDoc,setDoc,query,where,Timestamp,doc,onSnapshot,runTransaction,collection,getDocs} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'
-import {totals,check,resolve,invoice} from './ledger.mjs?v=1.2'
-import {icon,refresh} from './ui.js?v=1.2'
+import {totals,check,resolve,invoice,priceBook,nextProduct,soldOut} from './ledger.mjs?v=1.3'
+import {icon,refresh,guardDialogs,celebrate} from './ui.js?v=1.3'
 const app=initializeApp({apiKey:'AIzaSyDN_WaiSKJNi9_aJ_vhXBVJqtrwW_G4uT8',authDomain:'seedly-124c4.firebaseapp.com',projectId:'seedly-124c4',storageBucket:'seedly-124c4.firebasestorage.app',messagingSenderId:'969181521873',appId:'1:969181521873:web:f6b694d0b2804a306ba2f0'})
 const auth=getAuth(app), db=getFirestore(app)
 const $=id=>document.getElementById(id),view=$('view'),box=$('box')
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 const peso=n=>(n/100).toLocaleString('en-PH',{style:'currency',currency:'PHP'})
-const row=(k,v)=>`<div class="row"><span>${esc(k)}</span><b class="${(k==='Still owed'&&v!==peso(0))||String(v).startsWith('-₱')?'negative':k==='Profit'&&v!==peso(0)?'positive':''}">${esc(v)}</b></div>`
+const row=(k,v)=>`<div class="row"><span>${esc(k)}</span><b class="${(['Still owed','Capital loss','Break-even gap'].includes(k)&&v!==peso(0))||/^-[₱0-9]/.test(String(v))?'negative':k==='Profit'&&v!==peso(0)?'positive':''}">${esc(v)}</b></div>`
 const btn=(action,title=action,alt=true)=>`<button type="button" data-do="${action}" class="${alt?'alt':''}">${title}</button>`
 const field=(name,label,type='text',extra='')=>`<label>${label}<input name="${name}" type="${type}" maxlength="60" ${extra} required></label>`
 const money=(label,extra='min=".01"')=>field('amount',label,'number',extra+' step=".01" max="99999999" inputmode="decimal"')
@@ -24,23 +24,44 @@ const network=()=>$('network').textContent=navigator.onLine?'':'Offline · Recon
 window.addEventListener('offline',network)
 window.addEventListener('online',network)
 network()
+guardDialogs()
+function warn(msg){
+ const el=$('err')
+ el.textContent=msg
+ el.hidden=false
+}
 function dismiss(){
  if(busy||requiredProfile)return
  if(dirty){
-  $('err').innerHTML='Discard unsaved changes?'+btn('Discard','Discard changes')+btn('Keep','Keep editing')
+  $('err').innerHTML='Discard unsaved changes?<div class="actions">'+btn('Discard','Discard changes')+btn('Keep','Keep editing')+'</div>'
   return
  }
  box.close()
 }
 box.oncancel=e=>{e.preventDefault();dismiss()}
-box.oninput=()=>{dirty=true}
+box.oninput=()=>{dirty=true;$('err').textContent=''}
+function validate(form){
+ const invalid=[...form.elements].find(c=>c.willValidate&&!c.validity.valid)
+ if(!invalid)return true
+ const label=invalid.labels?.[0]?.textContent.trim()||'Field'
+ const msg=invalid.type==='checkbox'?'Please confirm '+label:
+ invalid.validity.valueMissing?label+' is required.':label+' · '+invalid.validationMessage
+ if(box.open)warn(msg)
+ else $('problem').textContent=msg
+ invalid.scrollIntoView({block:'nearest'})
+ return false
+}
 function modal(title,html,fn,submit='Save'){
  dirty=false
- box.innerHTML='<div class="heading"><h2 id="modalTitle" tabindex="-1" autofocus>'+esc(title)+'</h2>'+(requiredProfile?'':'<button data-do="Dismiss" aria-label="Close">'+icon('Dismiss')+'</button>')+'</div><form>'+html+'<p id="err" role="alert"></p><footer>'+ (requiredProfile?btn('Exit','Sign out'):btn('Dismiss',fn?'Cancel':'Done'))+(fn?'<button>'+submit+'</button>':'')+'</footer></form>'
- box.querySelector('form').onsubmit=e=>{e.preventDefault();if(fn)attempt(()=>fn(Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,k==='password'?v:v.trim()]))))}
+ box.innerHTML='<div class="heading"><h2 id="modalTitle">'+esc(title)+'</h2></div><form novalidate><div class="modal-body">'+html+'</div><p id="err" role="alert"></p><footer>'+ (requiredProfile?btn('Exit','Sign out'):btn('Dismiss',fn?'Cancel':'Done'))+(fn?'<button type="submit">'+submit+'</button>':'')+'</footer></form>'
+ box.querySelector('form').onsubmit=e=>{
+  e.preventDefault()
+  if(!fn||busy||!validate(e.target))return
+  const fields=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,k==='password'?v:v.trim()]))
+  attempt(()=>fn(fields))
+ }
  if(!box.open)box.showModal()
  box.scrollTop=0
- $('modalTitle').focus({preventScroll:true})
 }
 async function attempt(fn){
  if(busy)return
@@ -57,7 +78,7 @@ async function attempt(fn){
  'auth/network-request-failed':'Check your connection and try again.'
  }
  const msg=messages[e.code]||(e.code==='permission-denied'?'Access denied. Check the published Firestore rules and your business access.':e.message)
- if(box.open)$('err').textContent=msg;else $('problem').textContent=msg
+ if(box.open)warn(msg);else $('problem').textContent=msg
  }finally{busy=false;document.body.removeAttribute('aria-busy')}
 }
 function watch(id){
@@ -75,7 +96,7 @@ function watch(id){
   }
   localStorage.setItem('seedly-'+user.uid,id);render()}
  else view.innerHTML='<section><h1>Start with Seedly</h1><p>Create a ledger as the capital provider or connect to an existing business.</p>'+btn('Create','Add business',false)+btn('Join','Join as partner')+'</section>'
- },()=>{data=null;box.close();stopRequests?.();dock.hidden=true;toggleQuick(false);view.innerHTML='<section><h2>Workspace unavailable</h2><p>Check your membership and published Firestore rules.</p>'+btn('Own','Businesses')+btn('Join')+'</section>'})
+ },()=>{data=null;box.close();stopRequests?.();dock.hidden=true;toggleQuick(false);view.innerHTML='<section><h2>Workspace unavailable</h2><p class="warning">Check your membership and published Firestore rules.</p>'+btn('Own','Businesses')+btn('Join')+'</section>'})
 }
 function openWorkspace(){watch(localStorage.getItem('seedly-'+user.uid)||user.uid)}
 function profile(){
@@ -98,12 +119,12 @@ onAuthStateChanged(auth,u=>{
  loginScreen(false)
 })
 function loginScreen(register){
- view.innerHTML='<section class="login"><h1>'+(register?'Create account':'Sign in')+'</h1><form>'+field('email','Email','email','autocomplete="email"')+'<label>Password<span class="secret"><input name="password" type="password" minlength="6" required autocomplete="'+(register?'new':'current')+'-password"><button class="eye" type="button" data-do="Eye" aria-label="Show password">'+icon('Eye')+'</button></span></label><button>'+(register?'Create account':'Sign in')+'</button>'+btn('Google','Continue with Google')+btn(register?'Login':'Register',register?'Back to sign in':'Create account')+(register?'':btn('Reset','Forgot password?'))+'</form></section>'
+ view.innerHTML='<section class="login"><h1>'+(register?'Create account':'Sign in')+'</h1><form novalidate>'+field('email','Email','email','autocomplete="email"')+'<label>Password<span class="secret"><input name="password" type="password" minlength="6" required autocomplete="'+(register?'new':'current')+'-password"><button class="eye" type="button" data-do="Eye" aria-label="Show password">'+icon('Eye')+'</button></span></label><button>'+(register?'Create account':'Sign in')+'</button>'+btn('Google','Continue with Google')+btn(register?'Login':'Register',register?'Back to sign in':'Create account')+(register?'':btn('Reset','Forgot password?'))+'</form></section>'
  view.querySelector('form').onsubmit=e=>{e.preventDefault();attempt(()=>login(register))}
 }
 function login(create){
  const f=view.querySelector('form')
- if(f.reportValidity())return (create?createUserWithEmailAndPassword:signInWithEmailAndPassword)(auth,f.email.value.trim(),f.password.value)
+ if(validate(f))return (create?createUserWithEmailAndPassword:signInWithEmailAndPassword)(auth,f.email.value.trim(),f.password.value)
 }
 let spaces=[],applicants=[]
 async function businesses(){
@@ -143,7 +164,7 @@ async function team(){
  modal('Partner access',(valid?'<p>Share privately · Expires '+date(data.expiry)+'</p><span class="code">'+esc(code)+'</span>'+btn('Revoke','Revoke code'):btn('Invite','Generate 7-day code',false))+
  data.names.map((n,i)=>row(n,data.members[i]?'Connected':'Available')+(data.members[i]?btn('unlink-'+i,'Remove access for '+esc(n)):'' )).join('')+
  '<h2>Join requests</h2><p>Confirm the person’s identity before assigning a partner.</p>'+
- (applicants.map((s,i)=>'<div class="bill"><b>'+esc(s.data().name)+'</b>'+(valid&&s.data().code===code?data.names.map((n,j)=>data.members[j]?'':btn('assign-'+i+'-'+j,'Approve as '+esc(n))).join(''):'<p>Invitation expired</p>')+btn('deny-'+i,'Decline')).join('')||'<small>No pending requests</small>'))
+ (applicants.map((s,i)=>'<div class="bill"><b>'+esc(s.data().name)+'</b>'+(valid&&s.data().code===code?data.names.map((n,j)=>data.members[j]?'':btn('assign-'+i+'-'+j,'Approve as '+esc(n))).join(''):'<p class="warning">Invitation expired</p>')+btn('deny-'+i,'Decline')).join('')||'<small>No pending requests</small>'))
 }
 async function invitation(create){
  const code=create?Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[v%32]).join(''):''
@@ -162,7 +183,7 @@ async function invitation(create){
 function membership(action,i,j){
  const current=ref,request=applicants[i],original=data.members[i]
  const label=action==='unlink'?'Remove access for '+data.names[i]:action==='deny'?'Decline '+request.data().name:'Connect '+request.data().name+' as '+data.names[j]
- modal(label,'<p>Only connect people you trust with this ledger.</p>',async()=>{
+ modal(label,'<p class="warning">Only connect people you trust with this ledger.</p>',async()=>{
   await runTransaction(db,async tx=>{
    const d=(await tx.get(current)).data(),members=[d.members[0]||'',d.members[1]||'']
    if(action==='unlink'){
@@ -198,7 +219,8 @@ function render(){
  const produced=t.active.filter(r=>r.kind==='Produce')
  const units=produced.reduce((n,r)=>n+r.qty,0)
  const estimated=produced.reduce((n,r)=>n+(r.estimate||0)*r.qty,0)
- const stock='<section><h2>Stock · '+left+' left</h2>'+([...t.stock].map(([k,v])=>row(k,v)).join('')||'<p>Tap + to add stock.</p>')+'</section>'+(owner()&&units?'<section>'+row('Average batch cost per unit',peso(Math.round(t.cost/units)))+(estimated?row('Expected sales · priced batches',peso(estimated)):'')+'</section>':'')
+ const prices=priceBook(t.active)
+ const stock='<section><h2>Stock · '+left+' left</h2>'+([...t.stock].map(([k,v])=>row(k,v)+(prices.has(k)?'<small>'+peso(prices.get(k))+' each</small>':v?'<small class="warning">Selling price required</small>':'')).join('')||'<p>Tap + to add stock.</p>')+(owner()&&left?btn('Price','Set selling price'):'')+'</section>'+(owner()&&units?'<section>'+row('Average batch cost per unit',peso(Math.round(t.cost/units)))+(estimated?row('Expected sales · priced batches',peso(estimated)):'')+'</section>':'')
  const cycle=`<section class="hero"><small>CYCLE ${String(d.cycle).padStart(3,'0')} · ${owner()?'FUNDS ON HAND':'SALES'}</small><strong>${peso(owner()?t.cash:t.sales)}</strong>
  ${owner()?row('Capital received',peso(t.capital))+row('Sales',peso(t.sales))+row('Profit so far',peso(t.profit)):row('Stock remaining',left)+row('My pending requests',t.pending.filter(q=>q.uid===user.uid).length)}</section>
  ${owner()&&joinCount?'<section class="approval">'+btn('Team','Join requests · '+joinCount)+'</section>':''}
@@ -222,57 +244,90 @@ box.onchange=e=>{
  const group=e.target.closest('details')
  group.querySelector('b').textContent=e.target.parentElement.textContent
  group.open=false
- group.querySelector('summary').focus()
+ if(document.documentElement.classList.contains('keyboard'))group.querySelector('summary').focus({preventScroll:true})
 }
 const tick=(key,label)=>'<label class="tick"><input type="checkbox" name="'+key+'">'+label+'</label>'
 const channels=['Cash','GCash','Maya','Bank transfer']
-const payment=credit=>choices('channel','Payment channel',[...channels,...(credit?['Credit']:[])].map(v=>[v,v]))+'<div id="receipt"></div>'
+function picker(name,label,list){
+ return '<label>'+label+'<select name="'+name+'">'+list.map(([key,title])=>'<option value="'+esc(key)+'">'+esc(title)+'</option>').join('')+'</select></label>'
+}
+const payment=credit=>picker('channel','Payment channel',[...channels,...(credit?['Credit']:[])].map(v=>[v,v]))+'<div id="receipt"></div>'
 function showPayment(form){
  const channel=form.elements.channel.value
  $('receipt').innerHTML=channel==='Cash'?'':channel==='Credit'?field('customer','Customer name'):field('reference','Digital receipt reference')
 }
+const unitPrice=()=>field('estimate','Selling price per unit (₱)','number','min=".01" max="99999999" step=".01" inputmode="decimal"')
+function configurePrice(){
+ const d=data,t=totals(d.rows,d.goal)
+ const products=[...t.stock].filter(([,q])=>q>0).map(([p])=>[p,p])
+ modal('Set selling price',picker('product','Product',products)+unitPrice()+'<p>Applies to future sales only. Quantity stays the same.</p>',f=>post(d,{kind:'Produce',qty:0,estimate:cents(f.estimate),product:f.product,note:'Price update'}))
+}
 function sale(){
- const d=data,t=totals(d.rows,d.goal),options=[...t.stock].filter(([,q])=>q>0).map(([p,q])=>[p,p+' · '+q+' left'])
- if(!options.length)throw Error('Add stock before recording sales.')
+ const d=data,t=totals(d.rows,d.goal),prices=priceBook(t.active)
+ const all=[...t.stock].filter(([,q])=>q>0).map(([p])=>p)
+ const products=all.filter(p=>prices.has(p))
+ if(!all.length)throw Error('Add stock before recording sales.')
+ const missing=all.filter(p=>!prices.has(p))
+ const hint=missing.length?'<p class="warning">Missing price for '+esc(missing.join(', '))+'. '+(owner()?'Set the selling price in Stock.':'Ask the provider to set the price in Stock.')+'</p>':''
+ if(!products.length)return modal('Set a price first',hint+(owner()?btn('Price','Set selling price'):''))
  let count=0
- modal('Record sale','<div id="lines"></div>'+btn('Line','+ Add product')+payment(true)+tick('discounted','Discount applied')+'<div id="discount"></div><div id="total" class="bill" aria-live="polite"></div>',async f=>{
+ modal('Record sale',hint+'<div id="lines"></div>'+btn('Line','+ Add product')+payment(true)+tick('discounted','Discount applied')+'<div id="discount"></div><div id="total" class="bill" aria-live="polite"></div>',async f=>{
   const bill=calculate()
   if(f.discounted&&(!bill.discount||!f.reason))throw Error('Enter a discount and reason.')
   if(f.channel==='Credit'&&!f.customer)throw Error('Enter a customer name.')
   await post(d,{kind:'Sale',...bill,channel:f.channel,customer:f.customer||'',reference:f.reference||'',note:f.reason||''})
  },'Save sale')
  const form=box.querySelector('form')
+ const lines=()=>[...form.querySelectorAll('.line')]
+ const used=()=>lines().map(line=>line.querySelector('select').value)
  function add(){
-  if($('lines').childElementCount>=12){$('err').textContent="Up to 12 products per sale.";return}
+  const product=nextProduct(products,used())
+  if(!product||lines().length>=12)return
   const n=++count
-  $('lines').insertAdjacentHTML('beforeend','<div class="line" data-n="'+n+'">'+choices('product'+n,'Product',options)+'<div class="actions">'+field('price'+n,'Unit price (₱)','number','min=".01" step=".01" inputmode="decimal"')+field('qty'+n,'Quantity','number','min="1" max="999999" inputmode="numeric"')+'</div><div class="row"><output></output><button type="button" data-do="Remove" class="alt">Remove</button></div></div>')
+  const options=products.map(p=>[p,p+' · '+t.stock.get(p)+' left'])
+  $('lines').insertAdjacentHTML('beforeend','<div class="line">'+picker('product'+n,'Product',options)+'<div class="actions"><div class="price"><small>Unit price</small><b></b></div>'+field('qty'+n,'Quantity','number','min="1" step="1" inputmode="numeric"')+'</div><div class="row"><output></output><button type="button" data-do="Remove" class="alt">Remove</button></div></div>')
+  const line=$('lines').lastElementChild
+  line.querySelector('select').value=product
   update()
+  if(n>1)line.scrollIntoView({block:'nearest'})
  }
  function calculate(){
-  const items=[...form.querySelectorAll('.line')].map(line=>{
-   const n=line.dataset.n,price=cents(form.elements['price'+n].value),qty=Number(form.elements['qty'+n].value)
+  const selected=used()
+  form.querySelector('[data-do="Line"]').hidden=selected.length>=Math.min(products.length,12)
+  const items=lines().map(line=>{
+   const select=line.querySelector('select'),product=select.value,price=prices.get(product)
+   for(const opt of select.options)opt.disabled=opt.value!==product&&selected.includes(opt.value)
+   const input=line.querySelector('input'),qty=Number(input.value)
+   input.max=t.stock.get(product)
+   line.querySelector('.price b').textContent=peso(price)
    line.querySelector('output').textContent=peso(price*qty)
-   line.querySelector('button').hidden=$('lines').childElementCount===1
-   return {product:form.elements['product'+n].value,price,qty}
+   line.querySelector('button').hidden=selected.length===1
+   return {product,price,qty}
   })
+  if(items.some(i=>i.qty>t.stock.get(i.product)))throw Error('Quantity exceeds available stock.')
   const type=form.elements.method?.value||'Fixed',value=cents(form.elements.adjustment?.value||0)
   return {items,type,value,...invoice(items,type,value)}
  }
  function update(){
+  const total=$('total')
+  total.classList.remove('warning')
   try{
    const b=calculate()
-   $('total').innerHTML=row('Subtotal',peso(b.subtotal))+(b.discount?row('Discount',peso(-b.discount)):'')+row('Grand total',peso(b.amount))
-  }catch(e){$('total').textContent=e.message}
+   total.innerHTML=row('Subtotal',peso(b.subtotal))+(b.discount?row('Discount',peso(-b.discount)):'')+row('Grand total',peso(b.amount))
+  }catch(e){
+   if(lines().some(l=>!l.querySelector('input').value))total.innerHTML=row('Grand total','—')
+   else{total.classList.add('warning');total.textContent=e.message}
+  }
  }
  form.addEventListener('click',e=>{
   const a=e.target.dataset.do
   if(a==='Line')add()
-  if(a==='Remove'){e.target.closest('.line').remove();$('err').textContent='';update()}
-  if(['Line','Remove'].includes(a))dirty=true
+  if(a==='Remove'){e.target.closest('.line').remove();update()}
+  if(['Line','Remove'].includes(a)){dirty=true;$('err').textContent=''}
  })
  form.addEventListener('change',e=>{
   if(e.target.name==='channel')showPayment(form)
-  if(e.target.name==='discounted')$('discount').innerHTML=e.target.checked?choices('method','Discount type',[['Fixed','Peso amount'],['Percent','Percentage']])+field('adjustment','Discount value','number','min=".01" step=".01" inputmode="decimal"')+field('reason','Reason or promotion'):''
+  if(e.target.name==='discounted')$('discount').innerHTML=e.target.checked?picker('method','Discount type',[['Fixed','Peso amount'],['Percent','Percentage']])+field('adjustment','Discount value','number','min=".01" step=".01" inputmode="decimal"')+field('reason','Reason or promotion'):''
   update()
  })
  form.addEventListener('input',update)
@@ -299,6 +354,7 @@ async function post(d,fields){
  if(!data||d.cycle!==data.cycle||d.rows.length!==data.rows.length)throw Error('Ledger changed. Reopen and review.')
  const current=ref
  const r={amount:0,qty:0,product:'',note:'',...fields,uid:user.uid,by:owner()?d.provider:d.names[d.members.indexOf(user.uid)],time:Date.now()}
+ const saved=r.kind==="Sale"?{...d,rows:[...d.rows,r]}:null
  const balances=d.balances||(d.cycle===1?[0,0]:savings(await archived(current)))
  await runTransaction(db,async tx=>{
   const live=(await tx.get(current)).data()
@@ -311,30 +367,39 @@ async function post(d,fields){
    tx.update(current,{cycle:d.cycle+1,rows:opening,lastArchive:String(d.cycle),balances:balances.map((b,i)=>b+t.saving-t.withdrawn[i])})
   }else tx.update(current,{rows:[...live.rows,r]})
  })
+ if(r.kind==='Sale'&&current===ref&&data){
+  if(soldOut(totals(saved.rows,saved.goal).stock)){
+   entry('Close',saved,true)
+   celebrate(box)
+   return
+  }
+ }
  box.close();toast(r.kind==='Request'?'Sent for approval':r.kind==='Close'?'Cycle settled':'Entry saved')
 }
-function entry(kind){
- const d=data,t=totals(d.rows,d.goal)
+function entry(kind,d=data,celebrating=false){
+ const t=totals(d.rows,d.goal)
  const products=[...t.stock].filter(([,q])=>q>0).map(([p,q])=>[p,p+' · '+q+' left'])
  let html=''
  if(kind==='Write-off'&&!products.length)throw Error('Add stock first.')
  if(kind==='Produce'||kind==='Write-off')html=(kind==='Produce'?field('product','Product'):choices('product','Product',products))+field('qty','Quantity','number','min="1" max="999999" inputmode="numeric"')
  else if(kind==='Close'){
-  if(t.credit||t.pending.length)throw Error('Resolve approvals and outstanding credit first.')
-  html=split(d,t)+(t.due&&t.cash>=t.due?tick('carry','Carry '+peso(t.due)+' into the next cycle instead of returning it'):'')+
-  (t.due>t.cash?'<p>Return available funds before accepting a shortfall.</p><label class="tick"><input type="checkbox" required>I accept the remaining capital loss</label>':'')+
+  const summary=(celebrating?'<p class="positive">Sold out! Your sale is recorded.</p>':'')+split(d,t)
+  const blockers=(t.credit?'<p class="warning">Collect '+peso(t.credit)+' in outstanding credit before closing.</p>':'')+(t.pending.length?'<p class="warning">Resolve pending approvals before closing.</p>':'')
+  if(!owner()||blockers)return modal('Review settlement',summary+blockers+(!owner()?'<p>Only the provider can close this cycle.</p>':''))
+  html=summary+(t.due&&t.cash>=t.due?tick('carry','Carry '+peso(t.due)+' into the next cycle instead of returning it'):'')+
+  (t.due>t.cash?'<p class="warning">Return available funds before accepting a shortfall.</p><label class="tick"><input type="checkbox" required>I accept the remaining capital loss</label>':'')+
   '<label class="tick"><input type="checkbox" required>I confirm savings and payouts. Close and lock this cycle.</label>'
  }else if(kind==='Count')html=row('Expected funds across channels',peso(t.cash))+money('Actual funds including digital (₱)','min="0"')
  else html=money('Amount (₱)')
- if(kind==='Produce')html+='<label>Expected unit price (₱, optional)<input type="number" name="estimate" step=".01" min=".01" max="99999999" inputmode="decimal"></label>'
+ if(kind==='Produce')html+=unitPrice()
  if(kind==='Expense')html+=choices('category','Category',['Ingredients','Packaging','Transportation','Utilities','Equipment','Other'].map(x=>[x,x]))
  if(kind==='Return')html+=row('Outstanding',peso(t.due))+'<label class="tick"><input type="checkbox" required>Capital received by '+esc(d.provider)+'</label>'
  if(['Expense','Write-off'].includes(kind))html+=field('note','Description or reason')
- if(kind==='Write-off')html+='<p>'+(owner()?'Confirm to remove these units from stock.':'The provider must approve this adjustment.')+'</p>'
- modal(kind==='Count'?'Reconcile funds':kind,html,f=>{
+ if(kind==='Write-off')html+='<p class="warning">'+(owner()?'Confirm to remove these units from stock.':'The provider must approve this adjustment.')+'</p>'
+ modal(kind==='Close'?'Review settlement':kind==='Produce'?'Add stock':kind==='Count'?'Reconcile funds':kind,html,f=>{
   if(f.product===''||f.note==='')throw Error('Complete the description.')
   const r={kind,amount:cents(f.amount||0),product:f.product||'',qty:Number(f.qty||0),note:f.note||''}
-  if(kind==='Produce'&&f.estimate)r.estimate=cents(f.estimate)
+  if(kind==='Produce'){r.estimate=cents(f.estimate);if(!(r.estimate>0))throw Error('Enter a selling price.')}
   if(kind==='Count')r.note='Difference '+peso(r.amount-t.cash)
   if(kind==='Expense')r.category=f.category
   if(kind==='Close')r.carry=!!f.carry
@@ -344,7 +409,7 @@ function entry(kind){
 }
 function describe(r,d){
  const label=r.action||r.kind
- const detail=[r.product,r.qty?'× '+r.qty:'',r.category,r.customer,r.channel,r.reference,r.note].filter(Boolean)
+ const detail=[r.product,r.estimate?peso(r.estimate)+' each':'',r.qty?'× '+r.qty:'',r.category,r.customer,r.channel,r.reference,r.note].filter(Boolean)
  if((r.action||r.kind)==='Withdrawal')detail.unshift(d.names[r.slot])
  if((r.action||r.kind)==='Void'||r.kind==='Approve'||r.kind==='Reject'||r.kind==='Collection')detail.unshift('#'+(r.target+1))
  return row([label,...detail].join(' · '),r.amount?peso(r.amount):'')+
@@ -362,7 +427,7 @@ function log(d){
 }
 function requestVoid(i){
  const d=data
- modal('Void entry #'+(i+1),describe(d.rows[i],d)+field('reason','Reason for void')+'<p>The original remains visible. '+(owner()?'Confirm to reverse this entry now.':'The provider must approve this reversal.')+'</p>',f=>{
+ modal('Void entry #'+(i+1),describe(d.rows[i],d)+field('reason','Reason for void')+'<p class="warning">The original remains visible. '+(owner()?'Confirm to reverse this entry now.':'The provider must approve this reversal.')+'</p>',f=>{
   if(!f.reason)throw Error('Provide a reason.')
   return post(d,{...(owner()?{kind:'Void'}:{kind:'Request',action:'Void'}),target:i,note:f.reason})
  },owner()?'Confirm void':'Submit request')
@@ -389,7 +454,7 @@ async function history(){
 }
 function settings(){
  const current=ref
- modal('Savings settings',field('custody','Held by','text','value="'+esc(data.custody||data.provider)+'"')+money('Savings goal per person (₱, zero to disable)','min="0" value="'+((data.target||0)/100)+'"')+field('goal','Contribution per person per cycle (₱)','number','min="0" max="99999999" step=".01" value="'+data.goal/100+'"')+'<p>Changes apply to the open cycle and future cycles.</p>',async f=>{
+ modal('Savings settings',field('custody','Held by','text','value="'+esc(data.custody||data.provider)+'"')+money('Savings goal per person (₱, zero to disable)','min="0" value="'+((data.target||0)/100)+'"')+field('goal','Contribution per person per cycle (₱)','number','min="0" max="99999999" step=".01" value="'+data.goal/100+'"')+'<p class="warning">Changes apply to the open cycle and future cycles.</p>',async f=>{
   if(!f.custody)throw Error('Enter the person or account holding savings.')
   await runTransaction(db,async tx=>{
    const live=(await tx.get(current)).data()
@@ -452,7 +517,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!quick.hidden){togg
 document.addEventListener('click',e=>{
  const target=e.target.closest('[data-do]')
  if(drawer.open){drawer.close();if(!target)return}
- if(e.target===box){const b=box.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dismiss();return}
+ if(e.target===box)return
  const a=target?.dataset.do
  if(a!=='Add'&&!quick.hidden)toggleQuick(false)
  if(!a||busy)return
@@ -471,6 +536,7 @@ document.addEventListener('click',e=>{
  case 'Line':case 'Remove':case 'Export':return
  case 'Invite':return invitation(true)
  case 'Revoke':return invitation(false)
+ case 'Price':if(owner())return configurePrice();return
  case 'Sale':return sale()
  case 'Reports':return reports()
  case 'Approvals':return approvals()
@@ -490,7 +556,8 @@ document.addEventListener('click',e=>{
  case 'Register':return loginScreen(true)
  case 'Reset':{
  const input=view.querySelector('input')
- if(input.reportValidity()){await sendPasswordResetEmail(auth,input.value.trim());toast('Check your email for reset instructions.')}return}
+ if(!input.validity.valid){$('problem').textContent='Enter a valid email address.';return}
+ if(input.validity.valid){await sendPasswordResetEmail(auth,input.value.trim());toast('Check your email for reset instructions.')}return}
  case 'Exit':return signOut(auth)
  case 'Refresh':try{await refresh()}catch{throw Error('Could not refresh. Check your connection and retry.')}return
  case 'Create':return setup()

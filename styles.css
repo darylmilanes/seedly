@@ -55,12 +55,12 @@ body:has(#dock:not([hidden])) main{padding-bottom:calc(84px + var(--safe))}
 #view:only-child{padding:12px}
 @media(prefers-reduced-motion:no-preference){body[aria-busy=true] header::after{content:"";position:absolute;right:6px;top:6px;border:2px solid #b7dbd7;border-top-color:var(--accent);border-radius:50%;height:10px;width:10px;animation:spin .65s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}}
 /* v1.2 spacing and compact transaction forms */
-section>button,form>button,#err>button,form>details+button,.bill>button{margin-block:12px 0}
+section>button,.modal-body>button,#err>button,.modal-body>details+button,.bill>button{margin-block:12px 0}
 .actions,footer,.bar{gap:12px}
 #quick{gap:12px;justify-content:safe flex-end;z-index:3;bottom:calc(62px + var(--safe));padding-bottom:14px}
 .login button{margin-top:12px}.secret .eye{margin:0}
 #err:not(:empty){margin:12px 0}
-form>label,.choices{margin:14px 0}
+.modal-body>label,.choices{margin:14px 0}
 .drawer img{mix-blend-mode:multiply}
 .drawer{background:linear-gradient(95deg,#effbf8 16%,#f4f7fce8 56%,#ffffff30)}
 .bill,.line{padding:12px;border-radius:24px;background:#f4f8fa;margin:12px 0}
@@ -73,15 +73,44 @@ details>summary{padding:10px 0;cursor:pointer;font-weight:600}
 .hero+.approval{background:#e3f8f1}
 #dock .bar button{margin:0}
 button{white-space:normal;overflow-wrap:anywhere}
-form>.actions{margin:12px 0}
-section>button+button,form>button+button,#err>button+button{margin-top:14px}
+.modal-body>.actions{margin:12px 0}
+section>button+button,.modal-body>button+button,#err>button+button{margin-top:14px}
 @media(max-height:560px){dialog{max-height:95dvh}}
 .line .row button{width:auto;margin-left:auto}
 .line output{font-weight:700}
 .bill>button+button,.record button+button{margin-top:14px}
-form>small+button,section>small+button{margin-top:14px}
-form>button+details,form>button+h2,form>button+.row{margin-top:14px}
+.modal-body>small+button,section>small+button{margin-top:14px}
+.modal-body>button+details,.modal-body>button+h2,.modal-body>button+.row{margin-top:14px}
 .bill h2{margin-top:12px}
 .drawer button{min-height:44px}
 #quick button{flex-shrink:0}
 #err button{min-height:46px}
+/* v1.3 — use one scroll area with actions outside the scrolling content */
+html.locked,html.locked body{overflow:hidden;overscroll-behavior:none}
+html.locked body{position:fixed;width:100%;left:0;right:0}
+#box[open]{display:flex;flex-direction:column;overflow:hidden;position:fixed;top:calc(var(--viewTop,0px) + var(--viewHeight,100dvh) / 2);bottom:auto;transform:translateY(-50%);max-height:calc(var(--viewHeight,100dvh) - 24px - env(safe-area-inset-top) - var(--safe));margin:0 auto;padding:0;isolation:isolate}
+#box .heading,#box footer{position:static;flex:none;padding:14px 18px}
+#box .heading{padding-bottom:8px}
+#box form{display:flex;flex-direction:column;min-height:0;margin:0}
+.modal-body{overflow:auto;min-height:0;overscroll-behavior:contain;padding:4px 16px;scroll-padding:12px}
+#box #err{flex:none;margin:0;padding:8px 16px;max-height:32dvh;overflow:auto;background:#fff1f1}
+#box #err:empty{display:none}
+#err .actions{margin-top:10px}
+#err [data-do=Discard]{background:#a31327;color:white}
+#box .line{margin-top:0}.line .price{flex:1}.price b{display:block;font-size:16px}
+#box select{min-width:0;width:100%;display:block;padding-right:26px}
+button,summary,label,select,input{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+html:not(.keyboard) :focus,dialog:focus,#modalTitle:focus{outline:none!important;box-shadow:none}
+#err,#problem,#network,.negative,.warning{color:#a51224;font-weight:600}
+.hero .negative,.hero .warning{color:#ff999e}
+.confetti{position:absolute;inset:0;overflow:hidden;z-index:6;pointer-events:none}
+.confetti i{position:absolute;width:7px;height:11px;top:0;border-radius:2px}
+@media(max-height:500px){#box .heading,#box footer{padding-block:6px}}
+#box .modal-body>button+button,#box .modal-body>button+details{margin-top:14px}
+#box .modal-body>button{margin-block:10px 2px}
+#box .modal-body>label{margin:14px 0}
+#box #err .actions button{margin:0}
+#box .heading{color:var(--ink)}
+#box .modal-body{flex:1 1 auto}
+#box form{overflow:hidden}
+#box label:has(input[type=checkbox][required]){color:#a51224}

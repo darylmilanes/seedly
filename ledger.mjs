@@ -84,3 +84,17 @@ export function check(rows,goal,r,balances=[0,0]){
  if(next.cash<0||next.due<0)throw Error('Insufficient funds or excess capital return.')
  if(next.withdrawn.some((n,i)=>n>balances[i]))throw Error('Insufficient savings.')
 }
+
+// The last priced stock entry sets the current selling price. Sales keep their original prices.
+export function priceBook(active){
+ const prices=new Map()
+ for(const r of active)if(r.kind==='Produce'&&Number.isSafeInteger(r.estimate)&&r.estimate>0)prices.set(r.product,r.estimate)
+ return prices
+}
+export function nextProduct(products,used){
+ const start=products.indexOf(used.at(-1))+1
+ return [...products.slice(start),...products.slice(0,start)].find(p=>!used.includes(p))
+}
+export function soldOut(stock){
+ return stock.size>0&&[...stock.values()].every(n=>n===0)
+}

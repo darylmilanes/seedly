@@ -59,3 +59,26 @@ assert.equal(totals([withdrawal],0).withdrawn[1],50)
 assert.equal(totals([...stock,{kind:'Write-off',qty:1,product:'A'}],0).stock.get('A'),1)
 check([{kind:'Capital',amount:5000},...sales],0,{...close,carry:true})
 console.log('Ledger tests passed')
+
+import {priceBook,nextProduct,soldOut} from './ledger.mjs'
+const initial=[{kind:'Produce',product:'Cake',qty:5,estimate:1000},{kind:'Produce',product:'Pie',qty:1}]
+const prices=priceBook(initial)
+assert.equal(prices.get('Cake'),1000)
+assert(!prices.has('Pie'))
+const priced=[...initial,{kind:'Produce',product:'Pie',qty:0,estimate:500}]
+assert.equal(totals(priced,0).stock.get('Pie'),1)
+assert.equal(priceBook(priced).get('Pie'),500)
+const order=['A','B','C']
+assert.equal(nextProduct(order,[]),'A')
+assert.equal(nextProduct(order,['A']),'B')
+assert.equal(nextProduct(order,['C']),'A')
+assert.equal(nextProduct(order,['B','A']),'C')
+assert.equal(nextProduct(order,order),undefined)
+assert(!soldOut(new Map()))
+assert(!soldOut(totals(priced,0).stock))
+const ticketItems=[{product:'Cake',qty:5,price:1000},{product:'Pie',qty:1,price:500}]
+const lastSale={kind:'Sale',items:ticketItems,...invoice(ticketItems)}
+assert.equal(lastSale.amount,5500)
+assert(soldOut(totals([...priced,lastSale],0).stock))
+assert(!soldOut(totals([...priced,lastSale,{kind:'Void',target:3}],0).stock))
+console.log('Pricing, product sequence and sell-out tests passed')

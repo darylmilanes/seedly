@@ -27,3 +27,52 @@ export async function refresh(){
  url.searchParams.set('refresh',Date.now())
  location.replace(url)
 }
+
+// Keep the page stationary under both dialogs, including when iOS opens the keyboard.
+export function guardDialogs(){
+ let position=null
+ const root=document.documentElement
+ function sync(){
+  const open=document.querySelector('dialog[open]')
+  if(open&&position===null){
+   position=window.scrollY
+   document.body.style.top=-position+'px'
+   root.classList.add('locked')
+  }else if(!open&&position!==null){
+   root.classList.remove('locked')
+   document.body.style.top=''
+   window.scrollTo(0,position)
+   position=null
+  }
+ }
+ const observer=new MutationObserver(sync)
+ document.querySelectorAll('dialog').forEach(el=>observer.observe(el,{attributes:true,attributeFilter:['open']}))
+ const viewport=window.visualViewport
+ function size(){
+  if(!viewport)return
+  root.style.setProperty('--viewHeight',viewport.height+'px')
+  root.style.setProperty('--viewTop',viewport.offsetTop+'px')
+ }
+ viewport?.addEventListener('resize',size)
+ viewport?.addEventListener('scroll',size)
+ size()
+ document.addEventListener('keydown',e=>{if(e.key==='Tab')root.classList.add('keyboard')})
+ document.addEventListener('pointerdown',()=>root.classList.remove('keyboard'),true)
+}
+export function celebrate(dialog){
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
+ const layer=document.createElement('div')
+ layer.className='confetti'
+ layer.setAttribute('aria-hidden','true')
+ dialog.append(layer)
+ const colors=['#00b894','#f8be45','#4880ed','#f06577','#91dfcd']
+ for(let i=0;i<64;i++){
+  const bit=document.createElement('i')
+  bit.style.background=colors[i%colors.length]
+  bit.style.left=Math.random()*100+'%'
+  layer.append(bit)
+  const drift=Math.random()*160-80
+  bit.animate([{transform:'translate(0,-20px)'},{transform:'translate('+drift+'px,105vh) rotate('+Math.random()*840+'deg)'}],{duration:1300+Math.random()*800,delay:Math.random()*400,easing:'ease-in',fill:'both'})
+ }
+ setTimeout(()=>layer.remove(),2600)
+}
